@@ -25,7 +25,11 @@ This module provides a comprehensive suite of analyses for examining **intervari
 
 ## Overview
 
-The `IntervariableImperfection` class analyzes imperfection patterns **across multiple variables**. It addresses questions such as:
+The `IntervariableImperfection` class analyzes imperfection patterns **across multiple variables**.
+
+**Rows analysed.** By default (`rows="occasions"`) every method runs on the observation occasions only: rows with at least one non-null value in `cols`. On data resampled onto a regular grid, the all-null grid rows would otherwise dominate the co-imperfection patterns and mix the measurement frequency into the per-measurement completeness. Pass `rows="all"` (or `Imperfekt(..., intervariable_rows="all")`) when the grid is the real measurement schedule and an all-null row is itself information, e.g. a detached sensor. In particular, if you suspect block missingness (all variables dropping out together), use `"all"`: with `"occasions"` the dropped-out rows are not occasions and the whole-row co-missingness pattern does not appear. With `"occasions"`, lags count occasions rather than grid steps and cases without any occasion are absent from the results. The all-null row statistics of `row_statistics()` (`rs_empty_statistics`, `rs_empty_case_level_statistics`) are the one exception: they always cover every row, because they describe exactly the rows the restriction drops. See [Diagnosing block missingness](../../../README.md#diagnosing-block-missingness).
+
+It addresses questions such as:
 
 - Do variables tend to be imperfect together (co-imperfection)?
 - Is imperfection **completely at random** (MCAR), or does it depend on other variables?

@@ -368,7 +368,9 @@ def block_df(
         p (float): Approximate missing rate.
         block_len (int): Length of each block, in observations.
         block_width (int | None): Number of variables per block, chosen at random for each
-            block. Defaults to all variables (whole-row dropouts).
+            block. Defaults to all variables (whole-row dropouts). Whole-row dropouts are
+            all-null rows, which ``Imperfekt`` excludes from the intervariable analysis by
+            default; pass ``intervariable_rows="all"`` to keep them.
         Other parameters: see ``mcar_df``.
 
     Returns:

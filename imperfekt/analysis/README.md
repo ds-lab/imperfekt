@@ -57,6 +57,11 @@ Each aspect exposes a `case_metrics()` method producing one row per case (per ca
 where the aspect is per-variable). These are the comparable unit of analysis: 19 columns in
 total, split into two kinds.
 
+Intravariable metrics are computed on every row. Intervariable metrics are computed on the
+observation occasions (rows with at least one observed value) unless
+`intervariable_rows="all"`, and irregularity metrics always are, so a case without any occasion
+has intravariable metrics only. See [Gridded data](../../README.md#gridded-data).
+
 **Imperfection metrics** — 13 constructed indices describing the *shape of the imperfection*,
 all bounded except `interval_cv`:
 

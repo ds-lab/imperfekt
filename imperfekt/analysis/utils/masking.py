@@ -301,6 +301,32 @@ def create_plausibility_mask(
     return mask
 
 
+def occasion_filter(cols: list[str]) -> pl.Expr:
+    """
+    Row filter selecting the observation occasions: rows with at least one non-null value
+    in ``cols``.
+
+    A row in which every analysed column is null is not an observation. It typically comes
+    from resampling irregular measurements onto a regular grid, where every grid step without
+    a measurement becomes an all-null row; dropping those rows recovers the original
+    measurement times.
+
+    The occasion is defined on the raw values, never on an imperfection mask: in plausibility
+    mode a row whose measured values are all implausible is still an observation, and an
+    originally-null value may be encoded as 0 in the mask (``missing_as="ignore"``).
+
+    Parameters:
+        cols (list[str]): The analysed value columns.
+
+    Returns:
+        pl.Expr: Boolean expression, True for occasion rows. With no columns there is
+            nothing to judge a row by, so every row is kept.
+    """
+    if not cols:
+        return pl.lit(True)
+    return pl.any_horizontal([pl.col(c).is_not_null() for c in cols])
+
+
 def create_missingness_mask(
     df: pl.DataFrame,
     id_col: str = "id",

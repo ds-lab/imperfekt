@@ -13,7 +13,7 @@ from imperfekt.analysis.intervariable.intervariable import IntervariableImperfec
 from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
 from imperfekt.features.core import FeatureGenerator
 
-__version__ = "0.5.3"
+__version__ = "0.6.0"
 __all__ = [
     "Imperfekt",
     "IntravariableImperfection",

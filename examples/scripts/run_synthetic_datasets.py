@@ -54,6 +54,9 @@ for name, make_df in DATASETS.items():
         clock_col="clock",
         save_path=SAVE_RESULTS_PATH / name,
         renderer=RENDERER,
+        # The example data sits on its real 5-minute sampling schedule, so an all-null row
+        # is information (block dropouts), not a resampling artefact.
+        intervariable_rows="all",
     )
     if RUN_FULL_ANALYSIS:
         analyzer.run(save_results=True, generate_html=GENERATE_HTML, addition_to_title=f"({name})")

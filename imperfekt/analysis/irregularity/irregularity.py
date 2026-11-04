@@ -7,7 +7,7 @@ from scipy.stats import spearmanr
 from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.irregularity import burstiness as burstiness_module
 from imperfekt.analysis.irregularity import interval_statistics as interval_statistics_module
-from imperfekt.analysis.utils import pretty_printing, stratification, visualization_utils
+from imperfekt.analysis.utils import masking, pretty_printing, stratification, visualization_utils
 
 
 class IrregularityPlots:
@@ -63,6 +63,7 @@ class Irregularity:
         df: pl.DataFrame,
         id_col: str = "id",
         clock_col: str = "clock",
+        cols: list | None = None,
         save_path: Path | None = None,
         plot_library: str = "matplotlib",
         renderer: str | None = "notebook_connected",
@@ -70,11 +71,19 @@ class Irregularity:
         """
         Initializes the Irregularity analysis class.
 
+        Intervals are measured between observation occasions only: rows with at least one
+        non-null value in ``cols``. A row in which every analysed column is null is not an
+        observation (on data resampled onto a regular grid, every grid step without a
+        measurement is such a row), so it does not start or end an interval. On raw,
+        irregular data there are no such rows and nothing is dropped.
+
         Parameters:
             df (pl.DataFrame): The dataframe to analyze.
             id_col (str): The column representing unique identifiers.
             clock_col (str): The column representing time or clock. May be a Datetime
                              column or a numeric column (integer/float representing seconds).
+            cols (list | None): The observed value columns that define an occasion. If None,
+                                all columns except id_col and clock_col are used.
             save_path (Path | None): Path to save results. If None, results will not be saved.
             plot_library (str): The plotting library to use ('matplotlib' or 'plotly').
             renderer (str): The renderer for Plotly visualizations.
@@ -91,6 +100,7 @@ class Irregularity:
         # Relevant columns for the analysis
         self.id_col = id_col
         self.clock_col = clock_col
+        self.cols = cols or [c for c in self.df.columns if c not in {id_col, clock_col}]
 
         # Result persistence
         self.save_path = save_path
@@ -161,6 +171,10 @@ class Irregularity:
         """
         Compute and cache per-case inter-observation intervals.
 
+        Only observation occasions (rows with at least one non-null value in self.cols)
+        enter the computation; all-null rows are dropped before differencing. Every
+        analysis method reads its intervals from here, so they all share this row set.
+
         Handles both Datetime clock columns (intervals converted to seconds via
         .dt.total_seconds()) and numeric clock columns (intervals, assumed as seconds, and computed as
         a plain numeric difference, cast to Float64).
@@ -173,7 +187,9 @@ class Irregularity:
             pl.DataFrame: Sorted DataFrame with an additional "interval_seconds" column.
         """
         if self._delta_t_df is None:
-            sorted_df = self.df.sort([self.id_col, self.clock_col])
+            sorted_df = self.df.filter(masking.occasion_filter(self.cols)).sort(
+                [self.id_col, self.clock_col]
+            )
             clock_dtype = sorted_df[self.clock_col].dtype
 
             is_temporal = (
@@ -578,7 +594,7 @@ class Irregularity:
 
         These describe the *observation rhythm* — how regularly a case was sampled —
         independently of the observed values. Over the inter-observation intervals
-        Δt of a case:
+        Δt of a case, measured between observation occasions (all-null rows excluded):
 
             interval_cv        : σ(Δt) / μ(Δt), the coefficient of variation.
                                  Unbounded ≥ 0; the only unbounded metric.

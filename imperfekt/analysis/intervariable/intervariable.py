@@ -63,7 +63,8 @@ class IntervariableImperfection:
     It provides methods to analyze row completeness, co-imperfection, cross-correlation and asymmetric observations on imperfect data.
     It also includes the visualization of imperfection over time per subject.
     The results can be saved to a specified path.
-    Attributes:
+
+    Parameters:
         df (pl.DataFrame): The DataFrame to analyze.
         imperfection (str): The type of imperfection to analyze (e.g., "missingness").
         mask_df (pl.DataFrame): A DataFrame with binary values indicating imperfection (1 for missing/noisy/indicated, 0 for present/normal/expected). Can be used for custom imperfection analysis.
@@ -73,10 +74,46 @@ class IntervariableImperfection:
         cols (list): The list of columns to analyze for imperfection.
         alpha (float): The significance level for hypothesis testing.
         save_path (Path): The path to save the results.
+        plot_library (str): The plotting library to use ('matplotlib' or 'plotly').
         renderer (str): The renderer to use for visualizations.
+        plausibility_method (str | None): Outlier method for the plausibility mask: ``"iqr"``
+            (default), ``"mad"``, or ``None``. Only used if mask_df is None.
+        plausibility_threshold (float): IQR multiplier or MAD Z-score cutoff. Defaults to 1.5.
+        plausibility_scope (str): ``"global"`` or ``"per_id"`` bounds for the statistical method.
+        plausibility_missing_as (str): How to treat originally-missing values in the
+            plausibility mask.
+        plausibility_reference_ranges (dict | None): Hard domain bounds per column, e.g.
+            ``{"heart_rate": (0, 300)}``.
+        rows (str): Which rows every intervariable analysis is computed on.
+
+            ``"occasions"`` (default): only rows with at least one non-null value in
+            ``cols``, i.e. the actual measurement times. Use this when the time grid is
+            a resampling artefact, e.g. irregular measurements upsampled onto a
+            1-minute grid. There, an all-null row only says that nothing was measured
+            in that minute; keeping it lets the "everything missing" pattern dominate
+            and mixes measurement frequency into the per-measurement completeness.
+
+            ``"all"``: every row. Use this when the grid is the real measurement
+            schedule, e.g. a monitor with fixed sampling slots, where an all-null row
+            carries information (a detached sensor, a dropped transmission). If you
+            suspect block missingness (all variables dropping out together), use
+            ``"all"``: with ``"occasions"`` those rows are not occasions, so the
+            whole-row co-missingness pattern does not appear in any intervariable
+            result.
+
+            Occasions are defined on the raw values in ``df``, not on the imperfection
+            mask: in plausibility mode a row of measured but implausible values is an
+            occasion. With ``"occasions"`` lags in the lagged analyses count occasions
+            rather than grid steps, and cases without any occasion drop out of every
+            intervariable result. The ``clock_no_col`` values are kept (not renumbered),
+            so they still refer to the row's position in the original frame. The
+            all-null row statistics of ``row_statistics()`` always cover every row: they
+            show how many rows the restriction drops. To decide between the two
+            settings, see "Diagnosing block missingness" in the README.
+
     Methods:
-        __init__(df, id_col, clock_col, clock_no_col, cols, save_path, renderer):
-            Initializes the IntervariableImperfection class with the given DataFrame and parameters.
+        __init__(...):
+            Initializes the IntervariableImperfection class with the parameters above.
         row_statistics(save_results):
             Analyzes row completeness in the DataFrame, including all-null rows and row-wise imperfection statistics.
         symmetric_correlation(save_results):
@@ -140,7 +177,10 @@ class IntervariableImperfection:
         plausibility_scope: str = "global",
         plausibility_missing_as: str = "ignore",
         plausibility_reference_ranges: dict | None = None,
+        rows: str = "occasions",
     ):
+        if rows not in {"occasions", "all"}:
+            raise ValueError(f"rows must be 'occasions' or 'all', got {rows!r}")
         if not renderer and not save_path:
             pretty_printing.rich_warning(
                 "⚠️ No renderer or save_path provided. "
@@ -207,11 +247,28 @@ class IntervariableImperfection:
         self.sc_max_lag: int = 10
         self.ac_max_lag: int = 10
 
+        # Restrict df and mask to the same row set, so every method below shares it. The
+        # mask is built on the full frame first, so cohort-fitted plausibility bounds do
+        # not depend on this choice. The all-null row statistics are the one exception:
+        # they describe the rows the restriction removes, so they keep the full mask.
+        self.rows = rows
+        self._full_mask = self.mask
+        if rows == "occasions":
+            self._restrict_to_occasions()
+
     def row_statistics(self, save_results: bool = True, analyze_all_null_rows: bool = True):
         """Analyzes row completeness in the DataFrame, including all-null rows and row-wise imperfection statistics.
 
+        The all-null row statistics (rs_empty_statistics, rs_empty_case_level_statistics)
+        are always computed on every row, whatever ``rows`` is set to: with "occasions"
+        they would be zero by construction in missingness mode, and on every row they
+        show how many rows the occasion restriction drops and how those rows are
+        distributed over the cases — the first place to look for block missingness. The
+        row-wise imperfection statistics use the ``rows`` setting like every other method.
+
         Parameters:
             save_results (bool): Whether to save the results to files. Defaults to True.
+            analyze_all_null_rows (bool): Whether to compute the all-null row statistics.
 
         Returns:
             self: Returns the instance of IntervariableImperfection for method chaining.
@@ -224,7 +281,7 @@ class IntervariableImperfection:
         if analyze_all_null_rows:
             # 1. All-null rows overall
             self.results.rs_empty_statistics = row_statistics.analyze_all_null_rows(
-                mask_df=self.mask,
+                mask_df=self._full_mask,
                 cols=self.cols,
                 id_col=self.id_col,
                 clock_col=self.clock_col,
@@ -242,7 +299,7 @@ class IntervariableImperfection:
             # 2. All-null rows per ID
             self.results.rs_empty_case_level_statistics = (
                 row_statistics.analyze_all_null_rows_per_id(
-                    mask_df=self.mask,
+                    mask_df=self._full_mask,
                     cols=self.cols,
                     id_col=self.id_col,
                     clock_col=self.clock_col,
@@ -1210,6 +1267,31 @@ class IntervariableImperfection:
             corr_table.write_csv(path / "pairwise_axis_correlations.csv")
 
         return self
+
+    def _restrict_to_occasions(self):
+        """
+        Drop the all-null rows from self.df and the matching rows from self.mask.
+
+        The occasions are taken from the raw values, then matched into the mask by key:
+        (id, clock_no) when the mask carries clock_no, which is unique per case, otherwise
+        (id, clock).
+        """
+        n_rows = self.df.height
+        self.df = self.df.filter(masking.occasion_filter(self.cols))
+        n_dropped = n_rows - self.df.height
+        if n_dropped == 0:
+            return
+
+        key = [
+            self.id_col,
+            self.clock_no_col if self.clock_no_col in self.mask.columns else self.clock_col,
+        ]
+        self.mask = self.mask.join(self.df.select(key), on=key, how="semi")
+        if self.renderer:
+            pretty_printing.rich_info(
+                f"Intervariable: {n_dropped} of {n_rows} rows have no observed value in any "
+                "analysed column and are excluded (rows='occasions')."
+            )
 
     def _generate_clock_no_col(self):
         self.df = self.df.sort([self.id_col, self.clock_col])

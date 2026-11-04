@@ -146,6 +146,67 @@ The library expects time-series data with the following structure:
 | `clock` | Timestamp for each observation (optional) |
 | `var1`, `var2`, ... | Variables to analyze |
 
+### Gridded data
+
+Irregular measurements are often resampled onto a regular grid (e.g. one row per minute),
+which turns every grid step without a measurement into a row in which all analysed
+variables are null. Imperfekt treats the rows with at least one observed value as the
+**observation occasions** and picks the row set per aspect:
+
+| Aspect | Rows analysed |
+|--------|---------------|
+| Intravariable | every row: the share of grid steps without a value per variable |
+| Intervariable | the occasions by default; `Imperfekt(..., intervariable_rows="all")` keeps every row |
+| Irregularity | always the occasions: intervals are measured between actual observations |
+| Preliminary | observed values only, so the row set does not matter |
+
+An all-null row only exists because the data was put on a time grid, so the question is not
+whether the data is gridded but what the grid means. Keep the default when the grid is a
+resampling artefact (irregular measurements upsampled for modelling). Use
+`intervariable_rows="all"` when the grid is the real measurement schedule (e.g. a monitor
+with fixed sampling slots), where an all-null row carries information such as a detached
+sensor.
+
+If whole rows drop out together (block missingness: a disconnected monitor, a transmission
+outage), the default hides that pattern from the intervariable analysis, because the
+dropped-out rows are not occasions. It still shows as long intervals in the irregularity
+metrics and as simultaneous gaps in the intravariable metrics, but to see it as
+co-missingness, run with `intervariable_rows="all"`.
+
+#### Diagnosing block missingness
+
+Whether an all-null row is an interruption or a resampling artefact depends on how the data
+was collected, so check that first. If you are unsure, two numbers from a default run decide
+it in most cases:
+
+```python
+analyzer = Imperfekt(df, id_col="id", clock_col="clock", renderer=None)
+
+# 1. Are there all-null rows at all? (Always computed on every row.)
+analyzer.intervariable.row_statistics(save_results=False)
+n_empty, pct_empty = analyzer.intervariable.results.rs_empty_statistics
+
+# 2. Is the grid step the measurement rhythm? Bin at the grid step, here 1 minute.
+analyzer.irregularity.dominant_frequency(bin_resolution_seconds=60, save_results=False)
+analyzer.irregularity.results.domf_frequency_summary.select(
+    "dominant_interval_seconds", "adherence_rate"
+)
+```
+
+| What you see | What it means | Use |
+|---|---|---|
+| `pct_empty` ≈ 0 | no all-null rows | either; the results are the same |
+| dominant interval = grid step, `adherence_rate` high | the grid is the measurement rhythm and all-null rows interrupt it: block missingness | `intervariable_rows="all"` |
+| dominant interval several grid steps, `adherence_rate` low | the grid is finer than the measurements: resampling artefact | default (`"occasions"`) |
+
+`rs_empty_case_level_statistics` then shows how the all-null rows are spread over the cases:
+blocks often concentrate in a few cases, resampling gaps affect every case. For orientation, on
+the bundled `datasets.block_df()` (5-minute schedule, 18 % all-null rows) the dominant
+interval is 300 s with an adherence of 0.97; on irregular ~5-minute measurements upsampled to
+1 minute (80 % all-null rows) it is 180 s, three grid steps, with an adherence of 0.45. Occasions are defined on the
+raw values, so in plausibility mode a row of measured but implausible values still counts.
+A case without any occasion therefore appears in the intravariable results only.
+
 ## Key Dependencies
 
 - **polars**: High-performance data processing

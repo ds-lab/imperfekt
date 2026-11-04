@@ -27,8 +27,8 @@ def intravariable_metrics(df: pl.DataFrame) -> pl.DataFrame:
     return iv.results.cm_case_metrics
 
 
-def intervariable_metrics(df: pl.DataFrame) -> pl.DataFrame:
-    iv = IntervariableImperfection(df=df, cols=VITALS, save_path=None, renderer=None)
+def intervariable_metrics(df: pl.DataFrame, rows: str = "occasions") -> pl.DataFrame:
+    iv = IntervariableImperfection(df=df, cols=VITALS, save_path=None, renderer=None, rows=rows)
     iv.case_metrics(save_results=False)
     return iv.results.cm_case_metrics
 
@@ -188,7 +188,9 @@ def test_run_patterns_have_single_gap_length(make_df):
 
 
 def test_block_pattern_is_pure_co_missingness():
-    metrics = intervariable_metrics(datasets.block_df())
+    # Whole-row dropouts on the sampling schedule: the all-null rows are the signal, so
+    # they must stay in (rows="all"); dropping them would erase the blocks.
+    metrics = intervariable_metrics(datasets.block_df(), rows="all")
     # Cases that happened to get no block are fully observed and have no co-missingness.
     metrics = metrics.filter(pl.col("avg_indicated_pct") > 0)
     assert metrics.height > 0

@@ -40,9 +40,18 @@ class Imperfekt:
         plausibility_scope: str = "global",
         plausibility_missing_as: str = "ignore",
         plausibility_reference_ranges: dict[str, tuple[int | float, int | float]] | None = None,
+        intervariable_rows: str = "occasions",
     ):
         """
-        Initializes the Preliminary analysis class.
+        Initializes the Imperfekt analysis and its four aspect modules.
+
+        Rows per aspect: intravariable analyses every row, so on a resampled grid it
+        reports the share of grid steps without a value. Irregularity always measures
+        intervals between observation occasions (rows with at least one non-null value in
+        cols). Intervariable uses the rows chosen by ``intervariable_rows``. Preliminary uses
+        only observed values, so the row set does not matter there. Consequently a case
+        without any occasion appears in the intravariable results but not in the
+        irregularity or (with "occasions") intervariable results.
 
         Parameters:
             df (pl.DataFrame): The dataframe to analyze.
@@ -60,6 +69,10 @@ class Imperfekt:
             plausibility_scope (str): ``"global"`` or ``"per_id"`` bounds for the statistical method.
             plausibility_missing_as (str): How to treat originally-missing values in the plausibility mask.
             plausibility_reference_ranges (dict | None): Hard domain bounds per column, e.g. ``{"heart_rate": (0, 300)}``.
+            intervariable_rows (str): Rows the intervariable analysis runs on. ``"occasions"``
+                (default) keeps only rows with at least one observed value, for a grid that
+                is a resampling artefact; ``"all"`` keeps every row, for a grid that is the
+                real measurement schedule. See IntervariableImperfection.__init__.
         """
         if not renderer and not save_path:
             pretty_printing.rich_warning(
@@ -83,6 +96,7 @@ class Imperfekt:
         self.plausibility_scope = plausibility_scope
         self.plausibility_missing_as = plausibility_missing_as
         self.plausibility_reference_ranges = plausibility_reference_ranges
+        self.intervariable_rows = intervariable_rows
 
         self.missingness_mask = masking.create_missingness_mask(
             df=self.df,
@@ -167,12 +181,14 @@ class Imperfekt:
             save_path=self.save_path / "intervariable" if self.save_path is not None else None,
             plot_library=self.plot_library,
             renderer=self.renderer,
+            rows=self.intervariable_rows,
         )
 
         self.irregularity = Irregularity(
             df=self.df,
             id_col=self.id_col,
             clock_col=self.clock_col,
+            cols=self.cols,
             save_path=self.save_path / "irregularity" if self.save_path is not None else None,
             plot_library=self.plot_library,
             renderer=self.renderer,
@@ -350,6 +366,7 @@ class Imperfekt:
                 plausibility_scope=self.plausibility_scope,
                 plausibility_missing_as=self.plausibility_missing_as,
                 plausibility_reference_ranges=self.plausibility_reference_ranges,
+                intervariable_rows=self.intervariable_rows,
             )
 
             if analysis_mode == "full":
@@ -424,6 +441,11 @@ class Imperfekt:
     def _collect_group_frames(self, attr: str) -> dict:
         """
         Gather one aspect's per-case metric frame from every group.
+
+        The case count can differ between aspects: a case without any observation
+        occasion has intravariable metrics but no irregularity or (with
+        intervariable_rows="occasions") intervariable metrics. Each aspect is compared
+        over the cases it has.
 
         Parameters:
             attr (str): Attribute name of the analysis module on each group's Imperfekt.
@@ -916,6 +938,11 @@ class Imperfekt:
         cases is an absence of evidence, not evidence of absence, and only the width tells
         the two apart.
 
+        Cases are joined by id across aspects, and each pair uses the cases defined on
+        both axes (n_complete_cases). A case without any observation occasion has no
+        irregularity or (by default) intervariable metrics, so pairs involving those
+        aspects can rest on fewer cases than intravariable pairs.
+
         Note that some pairs are related by construction and are expected to correlate:
         ``avg_indicated_pct`` is ``co_concentration`` scaled by the fraction of imperfect
         timestamps, for instance.
@@ -1180,6 +1207,7 @@ class Imperfekt:
                 plausibility_scope=self.plausibility_scope,
                 plausibility_missing_as=self.plausibility_missing_as,
                 plausibility_reference_ranges=self.plausibility_reference_ranges,
+                intervariable_rows=self.intervariable_rows,
             )
 
             # Perform a speced-down run that only runs analysis that don't depend on ordered continuous data (for example gap statistics breaks by the split)

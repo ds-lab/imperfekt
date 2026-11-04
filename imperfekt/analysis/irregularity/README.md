@@ -23,7 +23,11 @@ This module provides a suite of analyses for quantifying the **irregularity of t
 
 ## Overview
 
-The `Irregularity` class analyzes the structure of the **inter-observation interval** (delta_t): the time between consecutive observations for each case. It addresses questions such as:
+The `Irregularity` class analyzes the structure of the **inter-observation interval** (delta_t): the time between consecutive observations for each case.
+
+An observation is a row with at least one non-null value in `cols` (default: every column except `id_col` and `clock_col`). All-null rows, such as the empty steps of data resampled onto a regular grid, are not observations and are skipped before the intervals are computed. On raw, irregular data there are no such rows. A case needs at least two observations to have an interval.
+
+It addresses questions such as:
 
 - How variable is the spacing between observations, per case and globally?
 - Is there a dominant observation rhythm, and how closely does the data adhere to it?
