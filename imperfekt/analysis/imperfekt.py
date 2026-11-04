@@ -1186,7 +1186,7 @@ class Imperfekt:
             self.event_results[label].preliminary = (
                 self.event_results[label]
                 .preliminary.describe_df(save_results=save_results)
-                .intervariable_normality(save_results=save_results)
+                .multivariate_normality(save_results=save_results)
                 .shapiro_wilk(save_results=save_results)
                 .correlation(save_results=save_results)
             )

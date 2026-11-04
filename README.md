@@ -88,6 +88,32 @@ features_df = fg.generate_all_features()
 
 Runnable end-to-end scripts live in [examples/scripts/](examples/scripts/).
 
+### Example datasets
+
+`imperfekt.datasets` generates vital-sign data with a known missingness pattern, to try the
+analyses out or to see what each metric responds to:
+
+```python
+from imperfekt import Imperfekt, datasets
+
+df = datasets.mcar_df(n_cases=100, p=0.2)  # id, clock, heartrate, resprate, o2sat, sbp
+Imperfekt(df, id_col="id", clock_col="clock", save_path="results/mcar").run()
+```
+
+| Generator | Pattern |
+|-----------|---------|
+| `mcar_df` | Missing completely at random |
+| `mar_df` | Missingness depends on another, fully observed variable |
+| `mnar_df` | Missingness depends on the missing value itself |
+| `sequential_df` | Each variable drops out in contiguous runs |
+| `block_df` | Variables drop out together (co-missingness) |
+| `time_trend_df` | Missingness changes over each case's stay |
+
+All generators take `n_cases`, `n_steps`, `variables`, `freq_seconds`, `irregular` and `seed`;
+`return_complete=True` also returns the fully observed data. The mechanisms follow
+[PyGrinder](https://github.com/WenjieDu/PyGrinder). [run_synthetic_datasets.py](examples/scripts/run_synthetic_datasets.py)
+runs imperfekt on all of them and compares the results.
+
 ## Library Structure
 
 ```
@@ -104,6 +130,7 @@ imperfekt/
 │   ├── window.py        # Rolling and EWMA features
 │   ├── irregularity.py  # Sampling-rhythm features
 │   └── interaction.py   # Variable interactions
+├── datasets/            # Synthetic example data with known missingness patterns
 └── config/              # Default settings
 ```
 

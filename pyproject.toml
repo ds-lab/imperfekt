@@ -93,6 +93,9 @@ ignore = ["E501", "N806", "N803"]  # Line too long (handled by formatter) and va
 [tool.ruff.lint.per-file-ignores]
 "examples/**/*.py" = ["E402"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 
 [tool.mypy]
 python_version = "3.10"

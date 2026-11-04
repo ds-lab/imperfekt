@@ -7,6 +7,7 @@ This library provides tools for:
 - Feature generation based on missingness patterns
 """
 
+from imperfekt import datasets
 from imperfekt.analysis.imperfekt import Imperfekt
 from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
 from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
@@ -18,5 +19,6 @@ __all__ = [
     "IntravariableImperfection",
     "IntervariableImperfection",
     "FeatureGenerator",
+    "datasets",
     "__version__",
 ]

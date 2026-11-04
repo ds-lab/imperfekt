@@ -215,9 +215,9 @@ class PreliminaryHTMLReportGenerator:
             """)
 
         # Multivariate normality results
-        if not self.analysis.results.intervariable_normality.is_empty():
+        if not self.analysis.results.multivariate_normality.is_empty():
             mv_norm_table_html = dataframe_to_html_table(
-                self.analysis.results.intervariable_normality,
+                self.analysis.results.multivariate_normality,
                 "Multivariate Normality Test Results",
             )
             content_parts.append(f"""
