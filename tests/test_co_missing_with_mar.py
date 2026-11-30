@@ -167,3 +167,16 @@ def test_no_sensitivity_table_with_all_rows():
     iv.symmetric_correlation(save_results=False, heatmap=False, dendrogram=False)
     assert iv.results.sc_row_set_sensitivity is None
     assert iv.results.sc_symmetric_correlation is not None  # computed even without plots
+
+
+def test_asymmetric_correlation_saves_csv_per_pair(tmp_path):
+    # Regression: the nested result dict could not be written to CSV, which made every pair
+    # fail (and drop out of the results) whenever save_results=True.
+    iv = IntervariableImperfection(
+        df=simulate_co_missing_with_mar(n_cases=20), cols=COLS, save_path=tmp_path, renderer=None
+    )
+    iv.asymmetric_correlation(save_results=True)
+    assert len(iv.results.ac_asymmetric_statistical_results) == 6
+    files = list((tmp_path / "asymmetric").glob("*_statistical_comparison_results.csv"))
+    assert len(files) == 6
+    assert "mann_whitney_u_p_val_cluster" in pl.read_csv(files[0]).columns

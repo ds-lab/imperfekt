@@ -407,6 +407,21 @@ def asymmetric_missing_observation_matrix(
     return pl.DataFrame(results)
 
 
+def _flatten_for_csv(d: dict, prefix: str = "") -> dict:
+    """Flatten nested dicts into one level ({"a": {"b": 1}} -> {"a_b": 1}); other
+    non-scalar values (arrays, lists) are written as strings."""
+    flat: dict = {}
+    for key, value in d.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            flat.update(_flatten_for_csv(value, prefix=f"{name}_"))
+        elif value is None or isinstance(value, (str, bool, int, float, np.generic)):
+            flat[name] = value.item() if isinstance(value, np.generic) else value
+        else:
+            flat[name] = str(value)
+    return flat
+
+
 def asymmetric_statistical_comparison(
     df: pl.DataFrame,
     mask_df: pl.DataFrame,
@@ -537,14 +552,14 @@ def asymmetric_statistical_comparison(
             results["mann_whitney_u"] = {"error": str(e)}
 
     if save_path and save_results:
-        # Write results to CSV
-        results_df = pl.DataFrame([results])
-        results_df.write_csv(
-            save_path / "statistical_comparison_results.csv"
-            if isinstance(save_path, Path)
-            else f"{save_path}/statistical_comparison_results.csv"
+        # CSV cannot hold the nested dicts (stats_when_missing, mann_whitney_u, ...), so flatten
+        # them into prefixed columns; one file per pair so pairs do not overwrite each other.
+        out_file = (
+            Path(save_path)
+            / f"{observation_col}_o_{indicated_col}_i_statistical_comparison_results.csv"
         )
-        print(f"Statistical comparison results saved to {save_path}")
+        pl.DataFrame([_flatten_for_csv(results)]).write_csv(out_file)
+        print(f"Statistical comparison results saved to {out_file}")
 
     hist_overlay_fig = visualization_utils.plot_overlay_histograms(
         dfs=[obs_when_missing, obs_when_present],

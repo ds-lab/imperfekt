@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+
+- **Asymmetric correlation lost all results with `save_results=True`.** The result dict
+  contains nested statistics, which polars cannot write to CSV; the exception was caught per
+  pair, so every pair silently dropped out of the results, plots and HTML report (the error
+  was only printed with a renderer). The statistics are now flattened into prefixed columns
+  and written to one file per pair
+  (`<obs>_o_<indicated>_i_statistical_comparison_results.csv`); previously all pairs would
+  have overwritten the same file.
+
 ## 0.7.0
 
 ### Changed (behaviour)
