@@ -530,6 +530,7 @@ def asymmetric_statistical_comparison(
                 alpha=0.05,
                 print_info=False,
                 save_results=False,
+                cluster_col=id_col,
             )
 
         except Exception as e:

@@ -48,6 +48,7 @@ class IntervariableResults:
         self.mar_mnar_results: pl.DataFrame | None = None
         self.sc_symmetric_correlation: pl.DataFrame | None = None
         self.sc_chi2_intervariable_matrix: pl.DataFrame | None = None
+        self.sc_row_set_sensitivity: pl.DataFrame | None = None
         self.sc_symmetric_crosscorrelation: dict[str, pl.DataFrame] = {}
         self.ac_asymmetric_statistical_results: dict[str, pl.DataFrame] = {}
         self.ac_asymmetric_crosscorrelation: dict[str, pl.DataFrame] = {}
@@ -110,6 +111,16 @@ class IntervariableImperfection:
             all-null row statistics of ``row_statistics()`` always cover every row: they
             show how many rows the restriction drops. To decide between the two
             settings, see "Diagnosing block missingness" in the README.
+
+            Bias of ``"occasions"`` in the symmetric co-imperfection: keeping only rows
+            with at least one observed value is a selection on the masks themselves. It
+            removes exactly the rows where all variables are missing together, so
+            variables that are missing independently of each other can show a clearly
+            negative phi (in a simulation with an MCAR control variable -0.13 on
+            occasions versus -0.005 on all rows). ``symmetric_correlation()`` therefore
+            also reports phi and the chi-squared p-value on every row
+            (``results.sc_row_set_sensitivity``); a large difference means the row
+            choice drives the result for that pair.
 
     Methods:
         __init__(...):
@@ -546,6 +557,11 @@ class IntervariableImperfection:
             dendrogram (bool): Whether to create a dendrogram for co-imperfection correlation. Defaults to True.
             chi_squared_test (bool): Whether to perform Chi-squared test for imperfection association between variables. Defaults to True.
 
+        With rows="occasions" and dropped all-null rows, phi and the chi-squared p-value are
+        additionally computed on every row and stored in ``results.sc_row_set_sensitivity``
+        (see the ``rows`` parameter for why). A warning is shown if phi differs by 0.1 or
+        more for any pair.
+
         Returns:
             self: Returns the instance of IntervariableImperfection for method chaining.
         """
@@ -554,14 +570,37 @@ class IntervariableImperfection:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        # Correlation of imperfection, plot heatmap and dendrogram
-        if heatmap or dendrogram:
-            self.results.sc_symmetric_correlation = symmetric_correlation.corr_matrix(
-                self.mask,
-                id_col=self.id_col,
-                clock_no_col=self.clock_no_col,
-                clock_col=self.clock_col,
+        # Correlation of imperfection (always computed, also without plots)
+        self.results.sc_symmetric_correlation = symmetric_correlation.corr_matrix(
+            self.mask,
+            id_col=self.id_col,
+            clock_no_col=self.clock_no_col,
+            clock_col=self.clock_col,
+        )
+
+        # Sensitivity of the co-imperfection to the row set (occasions vs. all rows)
+        if self.rows == "occasions" and self._full_mask.height > self.mask.height:
+            sens = symmetric_correlation.row_set_sensitivity(
+                mask_occasions=self.mask, mask_all=self._full_mask, cols=self.cols
             )
+            self.results.sc_row_set_sensitivity = sens
+            out_path = self._path(f"{new_path_level_name}/row_set_sensitivity.csv")
+            if save_results and out_path:
+                sens.write_csv(out_path)
+            max_diff = sens["phi_difference"].abs().max() if sens.height else 0.0
+            if max_diff is not None and max_diff >= 0.1:
+                worst = sens.sort(pl.col("phi_difference").abs(), descending=True).row(
+                    0, named=True
+                )
+                pretty_printing.rich_warning(
+                    "Co-imperfection depends on the row set: phi("
+                    f"{worst['col_i']}, {worst['col_j']}) is {worst['phi_occasions']:+.3f} on "
+                    f"occasions but {worst['phi_all_rows']:+.3f} on all rows. Restricting to "
+                    "occasions removes the rows where everything is missing and can bias phi "
+                    "downwards; see results.sc_row_set_sensitivity and the 'rows' parameter."
+                )
+
+        if heatmap or dendrogram:
             if heatmap:
                 self.results.plots.sc_correlation_heatmap = (
                     symmetric_correlation.co_imperfection_heatmap(

@@ -529,6 +529,11 @@ class IntravariableImperfection:
             window_size (timedelta): Size of the temporal window for analysis.
             window_location (str): Location of the temporal window ('before', 'after', 'both').
 
+        The Mann-Whitney test compares rows, but rows of the same case are not independent,
+        so its ``p_val`` is far too small with repeated measurements. ``p_val_cluster`` /
+        ``significance_cluster`` come from a rank test with a case-clustered standard error
+        and should be used for inference instead.
+
         Returns:
             self: Returns the instance of IntravariableImperfection for method chaining.
         """
@@ -590,6 +595,9 @@ class IntravariableImperfection:
                 print_info=bool(self.renderer),
                 save_path=self._path(f"{new_path_level_name}/{c}_mwu_results.csv"),
                 save_results=save_results,
+                # Rows of the same case are not independent: also report a p-value
+                # that is robust to that clustering (p_val_cluster).
+                cluster_col=self.id_col,
             )
 
             hist_overlay_fig = visualization_utils.plot_overlay_histograms(
@@ -1231,6 +1239,7 @@ class IntravariableImperfection:
                 mc_steady_state_observed, mc_steady_state_imperfect
             Windowed significance / MWU:
                 ws_mwu_u_stat, ws_mwu_p_val, ws_mwu_significance,
+                ws_mwu_p_val_cluster, ws_mwu_significance_cluster,
                 ws_mwu_effect_size,
                 ws_mwu_mean_near_imperfect, ws_mwu_mean_outside
             Metadata (shared across all columns):
@@ -1338,6 +1347,8 @@ class IntravariableImperfection:
                 _set("ws_mwu_u_stat", c, row.get("u_stat"))
                 _set("ws_mwu_p_val", c, row.get("p_val"))
                 _set("ws_mwu_significance", c, row.get("significance"))
+                _set("ws_mwu_p_val_cluster", c, row.get("p_val_cluster"))
+                _set("ws_mwu_significance_cluster", c, row.get("significance_cluster"))
                 _set("ws_mwu_effect_size", c, row.get("effect_size"))
                 _set("ws_mwu_mean_near_imperfect", c, row.get("mean_group_1"))
                 _set("ws_mwu_mean_outside", c, row.get("mean_group_2"))

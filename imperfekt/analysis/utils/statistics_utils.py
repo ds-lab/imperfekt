@@ -139,7 +139,17 @@ def mwu_two_subgroups(
     print_info: bool = True,
     save_path: str | Path | None = None,
     save_results: bool = True,
+    cluster_col: str | None = None,
 ) -> dict:
+    """
+    Mann-Whitney U test between two groups, with Cliff's delta and its analytic CI.
+
+    If ``cluster_col`` is given (e.g. the case id), rows sharing a cluster are not treated
+    as independent: in addition to the classic p-value, a cluster-robust rank test is run
+    (see ``clustered_rank_test``) and reported as ``p_val_cluster`` /
+    ``significance_cluster``. Use it whenever both groups contain repeated measurements of
+    the same cases; the classic p-value is then far too small.
+    """
     if col1 is None:
         raise ValueError("col1 must be specified")
     if col2 is None:
@@ -191,12 +201,89 @@ def mwu_two_subgroups(
         "stdd_group_2": df2_filtered[col2].std(),
     }
 
+    if cluster_col is not None:
+        if cluster_col not in df1_filtered.columns or cluster_col not in df2_filtered.columns:
+            raise ValueError(f"cluster_col '{cluster_col}' must be present in both DataFrames")
+        cl = clustered_rank_test(
+            df1_filtered[col1].to_numpy(),
+            df2_filtered[col2].to_numpy(),
+            df1_filtered[cluster_col].to_numpy(),
+            df2_filtered[cluster_col].to_numpy(),
+        )
+        results["p_val_cluster"] = cl["p_val"]
+        results["significance_cluster"] = bool(cl["p_val"] < alpha)
+        results["n_clusters"] = cl["n_clusters"]
+        if print_info:
+            print(f"Cluster-robust p-value ({cl['n_clusters']} clusters): {cl['p_val']}")
+
     if save_path and save_results:
         with open(save_path, "w") as f:
             for key, value in results.items():
                 f.write(f"{key}: {value}\n")
 
     return results
+
+
+def clustered_rank_test(x1, x2, clusters1, clusters2) -> dict:
+    """
+    Rank-sum test for two groups whose observations are clustered (e.g. repeated
+    measurements per case).
+
+    The Mann-Whitney U test assumes independent observations. With many rows per case it
+    treats every row as new evidence, so between-case differences that are unrelated to the
+    grouping produce tiny p-values. Here the pooled values are ranked, the ranks are
+    regressed on the group indicator by OLS, and the slope (difference in mean rank) is
+    tested with a cluster-robust (CR1 sandwich) standard error and a t distribution with
+    G - 1 degrees of freedom, G being the number of clusters. This is the rank-based
+    analogue of a cluster-robust t-test; without clustering it reduces to the usual
+    rank-sum comparison.
+
+    Parameters:
+        x1, x2: Values of the two groups.
+        clusters1, clusters2: Cluster label of every value (same length as x1 / x2).
+
+    Returns:
+        dict: t_stat, p_val, n_clusters, mean_rank_diff (group 1 minus group 2).
+              p_val is nan if there are fewer than 2 clusters or no variation.
+    """
+    x1 = np.asarray(x1, dtype=float)
+    x2 = np.asarray(x2, dtype=float)
+    y = np.concatenate([x1, x2])
+    d = np.concatenate([np.ones(len(x1)), np.zeros(len(x2))])
+    clusters = np.concatenate([np.asarray(clusters1), np.asarray(clusters2)])
+    keep = ~np.isnan(y)
+    y, d, clusters = y[keep], d[keep], clusters[keep]
+
+    _, g = np.unique(clusters, return_inverse=True)
+    n, n_clusters = len(y), int(g.max()) + 1 if len(y) else 0
+    out = {"t_stat": np.nan, "p_val": np.nan, "n_clusters": n_clusters, "mean_rank_diff": np.nan}
+    n1 = d.sum()
+    if n_clusters < 2 or n1 == 0 or n1 == n:
+        return out
+
+    r = stats.rankdata(y)
+    beta = r[d == 1].mean() - r[d == 0].mean()
+    fitted = np.where(d == 1, r[d == 1].mean(), r[d == 0].mean())
+    e = r - fitted
+
+    # OLS with X = [1, d]: (X'X)^-1 and the per-cluster scores X_g' e_g
+    xtx_inv = np.linalg.inv(np.array([[n, n1], [n1, n1]]))
+    s0 = np.bincount(g, weights=e, minlength=n_clusters)
+    s1 = np.bincount(g, weights=d * e, minlength=n_clusters)
+    scores = np.column_stack([s0, s1])
+    meat = scores.T @ scores
+    correction = n_clusters / (n_clusters - 1) * (n - 1) / (n - 2)
+    var_beta = correction * (xtx_inv @ meat @ xtx_inv)[1, 1]
+    if var_beta <= 0:
+        return out
+
+    t_stat = beta / np.sqrt(var_beta)
+    out.update(
+        t_stat=float(t_stat),
+        p_val=float(2 * stats.t.sf(abs(t_stat), df=n_clusters - 1)),
+        mean_rank_diff=float(beta),
+    )
+    return out
 
 
 def rank_biserial_correlation(x, y):

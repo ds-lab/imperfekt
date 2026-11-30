@@ -129,6 +129,56 @@ def chi2_intervariable_imperfection_matrix(
     return data
 
 
+def row_set_sensitivity(
+    mask_occasions: pl.DataFrame,
+    mask_all: pl.DataFrame,
+    cols: list[str],
+) -> pl.DataFrame:
+    """
+    Compare the pairwise co-imperfection (phi and chi-squared p-value) on the occasion rows
+    with the same statistics on every row.
+
+    Restricting to occasions (rows with at least one observed value) is a selection that
+    depends on the masks themselves. It drops exactly the rows where all variables are
+    missing together, which pushes phi downwards: two variables that are missing
+    independently can show a clearly negative phi on occasions. Computing on every row
+    avoids that selection, but on an upsampled grid the artificial all-null rows push phi
+    upwards instead. Neither row set is unbiased in every setting, so this table shows both:
+    a large difference means the row choice, not the data, drives the result for that pair.
+
+    Parameters:
+        mask_occasions (pl.DataFrame): Mask restricted to the occasion rows.
+        mask_all (pl.DataFrame): Mask on every row.
+        cols (list[str]): Columns to compare.
+
+    Returns:
+        pl.DataFrame: One row per unordered pair with phi_occasions, phi_all_rows,
+            phi_difference (all rows minus occasions), p_value_occasions, p_value_all_rows
+            and the row counts of both sets.
+    """
+    phi_occ = mask_occasions.select(cols).corr().fill_null(0)
+    phi_all = mask_all.select(cols).corr().fill_null(0)
+    rows = []
+    for a, col_i in enumerate(cols):
+        for col_j in cols[a + 1 :]:
+            p_occ = chi2_intervariable_imperfection_statistics(mask_occasions, col_i, col_j)
+            p_all = chi2_intervariable_imperfection_statistics(mask_all, col_i, col_j)
+            rows.append(
+                {
+                    "col_i": col_i,
+                    "col_j": col_j,
+                    "phi_occasions": phi_occ[col_j][a],
+                    "phi_all_rows": phi_all[col_j][a],
+                    "phi_difference": phi_all[col_j][a] - phi_occ[col_j][a],
+                    "p_value_occasions": p_occ["p_value"],
+                    "p_value_all_rows": p_all["p_value"],
+                    "n_rows_occasions": mask_occasions.height,
+                    "n_rows_all": mask_all.height,
+                }
+            )
+    return pl.DataFrame(rows)
+
+
 def corr_matrix(
     mask_df: pl.DataFrame,
     id_col: str = "id",

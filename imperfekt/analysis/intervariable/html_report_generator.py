@@ -569,6 +569,30 @@ class IntervariableHTMLReportGenerator:
             except Exception as e:
                 content_parts.append(f"<p>Error displaying correlation matrix: {str(e)}</p>")
 
+        # Sensitivity of phi to the row set (occasions vs. all rows)
+        sens = self.analysis.results.sc_row_set_sensitivity
+        if sens is not None and sens.height > 0:
+            try:
+                sens_html = sens.to_pandas().to_html(
+                    index=False, classes="table", escape=False, float_format="%.4g"
+                )
+                content_parts.append(f"""
+                    <div class="subsection">
+                        <div class="subsection-header">
+                            <h3>⚖️ Row-Set Sensitivity (occasions vs. all rows)</h3>
+                            <span class="subsection-chevron">▼</span>
+                        </div>
+                        <div class="subsection-content">
+                            <div class="info">
+                                <p>The co-imperfection above is computed on occasions only (rows with at least one observed value). That restriction removes exactly the rows where all variables are missing together, so it can make phi too small, even negative for variables that are missing independently. On every row, artificial all-null rows of an upsampled grid make phi too large instead. If phi differs clearly between the two columns, the row choice drives the result for that pair: check how the data was recorded (see "Diagnosing block missingness" in the README) before interpreting it.</p>
+                            </div>
+                            <div class="table-container">{sens_html}</div>
+                        </div>
+                    </div>
+                """)
+            except Exception as e:
+                content_parts.append(f"<p>Error displaying row-set sensitivity: {str(e)}</p>")
+
         # Chi-squared test results
         if self.analysis.results.sc_chi2_intervariable_matrix is not None:
             try:
@@ -669,6 +693,9 @@ class IntervariableHTMLReportGenerator:
                     if isinstance(stats_result, dict):
                         correlation = stats_result.get("correlation", "N/A")
                         mannwhitney_p = stats_result.get("mann_whitney_u", {}).get("p_val", "N/A")
+                        cluster_p = stats_result.get("mann_whitney_u", {}).get(
+                            "p_val_cluster", "N/A"
+                        )
                         missing_mean = stats_result.get("stats_when_missing", {}).get("mean", "N/A")
                         observed_mean = stats_result.get("stats_when_present", {}).get(
                             "mean", "N/A"
@@ -699,7 +726,11 @@ class IntervariableHTMLReportGenerator:
                                 </div>
                                 <div class="metric">
                                     <div class="metric-value">{safe_format_value(mannwhitney_p, 4)}</div>
-                                    <div class="metric-label">Mann-Whitney p-value</div>
+                                    <div class="metric-label">Mann-Whitney p-value (rows as independent)</div>
+                                </div>
+                                <div class="metric">
+                                    <div class="metric-value">{safe_format_value(cluster_p, 4)}</div>
+                                    <div class="metric-label">Cluster-robust p-value (per case)</div>
                                 </div>
                                 <div class="metric">
                                     <div class="metric-value">{safe_format_value(missing_mean, 3)}</div>
@@ -720,7 +751,7 @@ class IntervariableHTMLReportGenerator:
                         <strong>What this shows:</strong>
                         <p>Asymmetric correlation asks whether the observed values of variable A change depending on whether variable B is imperfect. Here the relationship is not symmetric because A and B play different roles.</p>
                         <ul>
-                            <li>Mann–Whitney U tests compare observed values when the other variable is missing versus when it is observed.</li>
+                            <li>Mann–Whitney U tests compare observed values when the other variable is missing versus when it is observed. They treat every row as independent, so with repeated measurements per case their p-values are far too small; use the cluster-robust p-value, which accounts for rows of the same case belonging together.</li>
                             <li>Histograms and boxplots illustrate differences between the two groups.</li>
                             <li>Scatter plots show lagged (lag={self.analysis.ac_max_lag}) asymmetric correlations, capturing how observed values shift around imperfect timestamps.
                              <ul>

@@ -207,6 +207,18 @@ interval is 300 s with an adherence of 0.97; on irregular ~5-minute measurements
 raw values, so in plausibility mode a row of measured but implausible values still counts.
 A case without any occasion therefore appears in the intravariable results only.
 
+**Bias of `"occasions"` in the co-imperfection.** Keeping only rows with at least one observed
+value is a selection on the masks themselves: it removes exactly the rows where all variables
+are missing together. Variables that are missing independently of each other can then show a
+clearly negative phi and a "significant" chi-squared test. In a simulation with a control
+variable missing completely at random, phi to the other variables was −0.13 on occasions and
+−0.005 on all rows. With `"all"` the bias goes the other way on an upsampled grid, where the
+artificial all-null rows inflate phi. Neither setting is unbiased in every case, so with
+`"occasions"` `symmetric_correlation()` also reports phi and the chi-squared p-value on every
+row in `results.sc_row_set_sensitivity` (and in the HTML report), and warns if phi differs by
+0.1 or more for a pair. A large difference means the row choice, not the data, drives the
+result for that pair.
+
 ## Key Dependencies
 
 - **polars**: High-performance data processing
