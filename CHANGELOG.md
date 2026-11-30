@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.7.0
+
+### Changed (behaviour)
+
+- **Effect-size confidence intervals are analytic instead of bootstrapped.**
+  `mwu_two_subgroups` and the pairwise effect sizes of the Kruskal–Wallis post-hoc now use
+  `cliffs_delta_ci` (Cliff's consistent variance estimator) instead of a 1000-iteration
+  bootstrap. Point estimates (rank-biserial correlation = Cliff's delta) and p-values are
+  unchanged; the interval bounds differ slightly (typically in the third decimal). The
+  asymmetric correlation runs about 5x faster on 10k rows, more on larger data.
+- `IntervariableImperfection.symmetric_correlation()` always computes
+  `results.sc_symmetric_correlation`, also with `heatmap=False` and `dendrogram=False`
+  (previously `None` then).
+- The matplotlib upset plot hides the combination without any imperfection by default
+  (`include_complete=False`), since it usually dominates the y-axis.
+
+### Added
+
+- **Matplotlib everywhere.** With `plot_library="matplotlib"` no plot goes through Plotly
+  any more, so saving figures no longer needs Kaleido/Chrome (`plotly_get_chrome` error).
+  New matplotlib versions of the MCAR upset plot, co-imperfection heatmap and dendrogram,
+  Markov transition heatmap, month × hour heatmap and the preliminary correlation heatmap.
+  The functions take a `library` argument; called directly they still default to Plotly.
+- `mcar.upset(..., include_complete=False, max_intersections=30)` (matplotlib only).
+- **Cluster-robust p-values.** `statistics_utils.clustered_rank_test`: rank-sum comparison
+  with a case-clustered (CR1) standard error. `mwu_two_subgroups(..., cluster_col=...)` adds
+  `p_val_cluster`, `significance_cluster` and `n_clusters`. Used by the asymmetric
+  correlation and by `windowed_significance()` (summary rows `ws_mwu_p_val_cluster`,
+  `ws_mwu_significance_cluster`) and shown in the HTML reports. In simulations the
+  row-level Mann–Whitney test flagged an unrelated variable in 45 % of runs at α = 5 %, the
+  clustered test in 3.5 %.
+- **Row-set sensitivity of the co-imperfection.** With `rows="occasions"`,
+  `symmetric_correlation()` also computes phi and the chi-squared p-value on every row
+  (`results.sc_row_set_sensitivity`, `symmetric/row_set_sensitivity.csv`, HTML report
+  section) and warns if phi differs by 0.1 or more for a pair. Restricting to occasions
+  removes the rows where all variables are missing together and can bias phi downwards.
+- `tests/test_co_missing_with_mar.py`: simulation of two parameters that are often missing
+  together, one of them also when the other is low, with an MCAR control.
+
+### Fixed
+
+- `pyarrow` is now a declared dependency. polars' `.to_pandas()` needs it, and a fresh
+  install failed at the start of `run()` without it.
+- `_average_ranks` in the asymmetric analysis used a Python loop over all tied values; it now
+  calls `scipy.stats.rankdata` (identical results).
+
+### Note
+
+- `p_val` / `significance` of the Mann–Whitney comparisons are unchanged and still treat
+  every row as independent. With repeated measurements per case use `p_val_cluster`.
+
 ## 0.6.0
 
 ### Changed (behaviour)
