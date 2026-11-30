@@ -475,6 +475,7 @@ class IntervariableImperfection:
             renderer=self.renderer,
             save_path=self._path(f"{new_path_level_name}/co_imperfection_upset_plot.png"),
             save_results=save_results,
+            library=self.plot_library,
         )
 
         if self.save_path and save_results:
@@ -568,6 +569,7 @@ class IntervariableImperfection:
                         renderer=self.renderer,
                         save_path=self._path(f"{new_path_level_name}/co_imperfection_heatmap.png"),
                         save_results=save_results,
+                        library=self.plot_library,
                     )
                 )
 
@@ -580,6 +582,7 @@ class IntervariableImperfection:
                             f"{new_path_level_name}/co_imperfection_dendrogram.png"
                         ),
                         save_results=save_results,
+                        library=self.plot_library,
                     )
                 )
 

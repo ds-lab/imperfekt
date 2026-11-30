@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import plotly.graph_objects as go
 import polars as pl
 
@@ -81,7 +82,8 @@ def visualize_month_daytime_heatmap(
     renderer: str | None = "browser",
     save_path: str | Path | None = None,
     save_results: bool = True,
-) -> go.Figure:
+    library: str = "plotly",
+) -> "go.Figure | plt.Figure":
     """
     Visualize the provider/system-level distribution of a specified column over time, grouped by month, weekday, and hour.
 
@@ -92,6 +94,7 @@ def visualize_month_daytime_heatmap(
         renderer (str): The renderer to use for Plotly. Default is 'browser'.
         save_path (str): The path to save the figure. If None, the figure will not be saved.
         save_results (bool): Whether to save the figure. Default is False.
+        library (str): "plotly" or "matplotlib". Default is "plotly".
 
     Returns:
         None: Displays a heatmap of the imperfect percentage of the specified column by month and hour.
@@ -124,6 +127,27 @@ def visualize_month_daytime_heatmap(
     full_df = full_df.join(month_hour_df, on=["month", "hour"], how="left").fill_null(1.0)
 
     month_hour_df = full_df.with_columns(pl.col("indicated_pct").cast(pl.Float64))
+
+    if library.lower() == "matplotlib":
+        z = month_hour_df["indicated_pct"].to_numpy().reshape(len(all_months), len(all_hours))
+        fig, ax = plt.subplots(figsize=(12, 6))
+        im = ax.imshow(z, cmap="viridis", aspect="auto", origin="lower")
+        ax.set_xticks(range(len(all_hours)), labels=[str(h) for h in all_hours])
+        ax.set_yticks(range(len(all_months)), labels=[str(m) for m in all_months])
+        fig.colorbar(im, ax=ax, label="Imperfect Percentage")
+        ax.set_title(f"Imperfect Percentage of {col} by Month and Hour")
+        ax.set_xlabel("Hour of Day")
+        ax.set_ylabel("Month")
+        fig.tight_layout()
+        if save_results and save_path:
+            fig.savefig(save_path, dpi=300, bbox_inches="tight")
+            print(f"Month x Daytime Heatmap saved to {save_path}")
+        if renderer:
+            plt.show()
+        plt.close(fig)
+        return fig
+    if library.lower() != "plotly":
+        raise ValueError(f"Library '{library}' is not supported. Choose 'plotly' or 'matplotlib'.")
 
     # Plot heatmap for month and hour
     fig = go.Figure(

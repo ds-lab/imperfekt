@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import plotly.graph_objects as go
 import polars as pl
@@ -223,9 +224,10 @@ def plot_markov_heatmap(
     renderer="browser",
     save_path: str | Path | None = None,
     save_results: bool = True,
-) -> go.Figure:
+    library: str = "plotly",
+) -> "go.Figure | plt.Figure":
     """
-    Plot a Markov chain transition matrix as a Plotly heatmap.
+    Plot a Markov chain transition matrix as a heatmap.
 
     Parameters:
         probs (np.ndarray): Transition matrix.
@@ -234,10 +236,48 @@ def plot_markov_heatmap(
         renderer (str): Renderer for Plotly (e.g., "browser", "notebook").
         save_path (str, optional): Path to save the heatmap image. If None, the image is not saved.
         save_results (bool): Whether to save the figure. Defaults to False.
+        library (str): "plotly" or "matplotlib". Default is "plotly".
 
     Returns:
         None: Displays the heatmap.
     """
+    if save_results and save_path:
+        save_path = Path(save_path) if not isinstance(save_path, Path) else save_path
+        if not save_path.suffix == ".png":
+            save_path = save_path.with_suffix(".png")
+
+    if library.lower() == "matplotlib":
+        probs_arr = np.asarray(probs, dtype=float)
+        fig, ax = plt.subplots(figsize=(6, 5))
+        im = ax.imshow(probs_arr, cmap="Blues", vmin=0, vmax=1)
+        ax.set_xticks(range(len(labels)), labels=labels)
+        ax.set_yticks(range(len(labels)), labels=labels)
+        for i in range(probs_arr.shape[0]):
+            for j in range(probs_arr.shape[1]):
+                v = probs_arr[i, j]
+                ax.text(
+                    j,
+                    i,
+                    f"{v:.3f}",
+                    ha="center",
+                    va="center",
+                    color="white" if v > 0.5 else "black",
+                )
+        fig.colorbar(im, ax=ax)
+        ax.set_title(title)
+        ax.set_xlabel("To State")
+        ax.set_ylabel("From State")
+        fig.tight_layout()
+        if save_results and save_path:
+            fig.savefig(save_path, dpi=300, bbox_inches="tight")
+            print(f"Markov heatmap saved to {save_path}")
+        if renderer:
+            plt.show()
+        plt.close(fig)
+        return fig
+    if library.lower() != "plotly":
+        raise ValueError(f"Library '{library}' is not supported. Choose 'plotly' or 'matplotlib'.")
+
     fig = go.Figure(
         data=go.Heatmap(
             z=probs,
@@ -256,10 +296,6 @@ def plot_markov_heatmap(
         fig.show(renderer=renderer)
 
     if save_results and save_path:
-        save_path = Path(save_path) if not isinstance(save_path, Path) else save_path
-        if not save_path.suffix == ".png":
-            save_path = save_path.with_suffix(".png")
-
         fig.write_image(save_path)
         print(f"Markov heatmap saved to {save_path}")
 

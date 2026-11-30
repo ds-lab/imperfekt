@@ -476,7 +476,7 @@ class Preliminary:
 
     def _plot_heatmap(
         self, matrix: pl.DataFrame, save_path: Path | None, save_results: bool = True
-    ) -> go.Figure:
+    ) -> "go.Figure | plt.Figure":
         # Handle the case where the correlation matrix has a label column (from pairwise correlation)
         if " " in matrix.columns:
             # Remove the label column and get only numeric correlation values
@@ -497,6 +497,28 @@ class Preliminary:
             "N/A",
             np.round(corr_matrix_values, 4).astype(str),
         )
+
+        if self.plot_library == "matplotlib":
+            n = len(cols)
+            size = max(6.0, 0.6 * n + 2)
+            fig, ax = plt.subplots(figsize=(size, size))
+            im = ax.imshow(corr_matrix_values, cmap="RdBu", vmin=-1, vmax=1)
+            ax.set_xticks(range(n), labels=cols, rotation=45, ha="left")
+            ax.set_yticks(range(n), labels=cols)
+            ax.xaxis.tick_top()
+            for i in range(n):
+                for j in range(n):
+                    ax.text(j, i, text_labels[i, j], ha="center", va="center", fontsize=8)
+            fig.colorbar(im, ax=ax, label="Spearman (ρ)")
+            ax.set_title("Correlation Heatmap", pad=20)
+            fig.tight_layout()
+            if save_results and save_path:
+                fig.savefig(save_path, dpi=300, bbox_inches="tight")
+                print(f"Heatmap saved to {save_path}")
+            if self.renderer:
+                plt.show()
+            plt.close(fig)
+            return fig
 
         fig = go.Figure(
             data=go.Heatmap(

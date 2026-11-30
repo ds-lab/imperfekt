@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import plotly.figure_factory as ff
 import plotly.graph_objects as go
@@ -229,7 +230,8 @@ def co_imperfection_heatmap(
     renderer: str | None = "browser",
     save_path: str | Path | None = None,
     save_results: bool = True,
-) -> go.Figure:
+    library: str = "plotly",
+) -> "go.Figure | plt.Figure":
     """
     Visualizes the correlation matrix of imperfection using Plotly.
 
@@ -238,13 +240,40 @@ def co_imperfection_heatmap(
         renderer (str): Renderer to use for displaying the plot. Default is "browser".
         save_path (str | Path | None): Path to save the figure. If None, the figure will not be saved.
         save_results (bool): Whether to save the figure to the specified path. Default is False.
+        library (str): "plotly" or "matplotlib". Default is "plotly".
 
     Returns:
-        figure: A Plotly figure object representing the heatmap of the correlation matrix of imperfection.
+        figure: A Plotly or Matplotlib figure representing the heatmap of the correlation matrix of imperfection.
     """
     cols = corr_matrix.columns
     corr_matrix_values = corr_matrix.to_pandas().values
     text_labels = corr_matrix_values.round(4).astype(str)
+
+    if library.lower() == "matplotlib":
+        n = len(cols)
+        size = max(6.0, 0.6 * n + 2)
+        fig, ax = plt.subplots(figsize=(size, size))
+        im = ax.imshow(corr_matrix_values, cmap="RdBu", vmin=-1, vmax=1)
+        ax.set_xticks(range(n), labels=cols, rotation=45, ha="left")
+        ax.set_yticks(range(n), labels=cols)
+        ax.xaxis.tick_top()
+        for i in range(n):
+            for j in range(n):
+                ax.text(
+                    j, i, f"{corr_matrix_values[i, j]:.4f}", ha="center", va="center", fontsize=8
+                )
+        fig.colorbar(im, ax=ax, label="Phi coefficient (Φ)")
+        ax.set_title("Imperfection Correlation Heatmap", pad=20)
+        fig.tight_layout()
+        if save_results and save_path:
+            fig.savefig(save_path, dpi=300, bbox_inches="tight")
+            print(f"Heatmap saved to {save_path}")
+        if renderer:
+            plt.show()
+        plt.close(fig)
+        return fig
+    if library.lower() != "plotly":
+        raise ValueError(f"Library '{library}' is not supported. Choose 'plotly' or 'matplotlib'.")
 
     fig = go.Figure(
         data=go.Heatmap(
@@ -284,7 +313,8 @@ def co_imperfection_dendogram(
     renderer: str | None = "browser",
     save_path: str | Path | None = None,
     save_results: bool = True,
-) -> go.Figure:
+    library: str = "plotly",
+) -> "go.Figure | plt.Figure":
     """
     Visualizes the co-imperfection dendrogram using scipy and plotly.
 
@@ -293,6 +323,7 @@ def co_imperfection_dendogram(
         renderer (str): Renderer to use for displaying the plot. Default is "browser".
         save_path (str | Path | None): Path to save the figure. If None, the figure will not be saved.
         save_results (bool): Whether to save the figure to the specified path. Default is False.
+        library (str): "plotly" or "matplotlib". Default is "plotly".
     Returns:
         figure: A Plotly figure object representing the dendrogram of the correlation matrix of imperfection.
     """
@@ -310,6 +341,23 @@ def co_imperfection_dendogram(
     # 4) Convert to “condensed” form and run linkage
     condensed = sch.distance.squareform(dist)
     linkage = sch.linkage(condensed, method="average")
+
+    if library.lower() == "matplotlib":
+        fig, ax = plt.subplots(figsize=(max(6.0, 0.6 * len(pd_corr_matrix.columns) + 2), 5))
+        sch.dendrogram(linkage, labels=pd_corr_matrix.columns.tolist(), orientation="top", ax=ax)
+        ax.set_title("Dendrogram of Imperfection Patterns (1 – Pearson r)")
+        ax.set_xlabel("Variable")
+        ax.set_ylabel("Distance")
+        fig.tight_layout()
+        if save_results and save_path:
+            fig.savefig(save_path, dpi=300, bbox_inches="tight")
+            print(f"Dendrogram saved to {save_path}")
+        if renderer:
+            plt.show()
+        plt.close(fig)
+        return fig
+    if library.lower() != "plotly":
+        raise ValueError(f"Library '{library}' is not supported. Choose 'plotly' or 'matplotlib'.")
 
     # 5) Create the dendrogram
     fig = ff.create_dendrogram(

@@ -451,6 +451,7 @@ class IntravariableImperfection:
                 save_path=self._path(f"{new_path_level_name}/{c}_markov_chain_heatmap.png"),
                 save_results=save_results,
                 renderer=self.renderer,
+                library=self.plot_library,
             )
             self.results.plots.mc_heatmap[c] = heatmap_fig
 
@@ -667,6 +668,7 @@ class IntravariableImperfection:
                 renderer=self.renderer,
                 save_path=self._path(f"{new_path_level_name}/{c}_month_daytime_heatmap.png"),
                 save_results=save_results,
+                library=self.plot_library,
             )
             self.results.plots.dt_month_daytime_heatmap[c] = heatmap_fig
         return self

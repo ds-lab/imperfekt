@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import plotly.graph_objects as go
 import polars as pl
@@ -198,6 +199,81 @@ def mcar_test(
     return results
 
 
+def _upset_matplotlib(
+    mask_df: pl.DataFrame,
+    cols: list[str],
+    include_complete: bool = False,
+    max_intersections: int | None = 30,
+) -> plt.Figure:
+    """Minimal matplotlib upset plot: intersection sizes (top), set sizes and membership matrix (bottom).
+
+    Parameters:
+        include_complete (bool): Whether to show the combination without any imperfection
+            (all variables observed/normal). It usually dominates the y-axis, so it is hidden by default.
+        max_intersections (int | None): Show only the largest N combinations. None shows all.
+    """
+    combos = (
+        mask_df.select([pl.col(c).cast(pl.Boolean) for c in cols])
+        .group_by(cols)
+        .len()
+        .sort("len", descending=True)
+    )
+    if not include_complete:
+        combos = combos.filter(pl.any_horizontal(cols))
+    n_total_combos = combos.height
+    if max_intersections is not None:
+        combos = combos.head(max_intersections)
+    sizes = combos["len"].to_numpy()
+    membership = combos.select(cols).to_numpy().astype(bool)  # (n_combos, n_cols)
+    set_sizes = np.array([int(mask_df[c].cast(pl.Int64).sum()) for c in cols])
+    n_combos, n_cols = membership.shape
+
+    fig, ((ax_empty, ax_bar), (ax_sets, ax_matrix)) = plt.subplots(
+        2,
+        2,
+        figsize=(max(8.0, 0.5 * n_combos + 4), 5.5 + 0.4 * n_cols),
+        gridspec_kw={"width_ratios": [1, 4], "height_ratios": [3, max(1.0, 0.4 * n_cols)]},
+    )
+    ax_empty.axis("off")
+    x = np.arange(n_combos)
+    ax_bar.bar(x, sizes, color="#333333")
+    for xi, s in zip(x, sizes):
+        ax_bar.text(xi, s, str(s), ha="center", va="bottom", fontsize=7)
+    ax_bar.set_ylabel("Intersection size")
+    if n_combos < n_total_combos:
+        ax_bar.set_title(f"Top {n_combos} of {n_total_combos} combinations", fontsize=9)
+    ax_bar.set_xticks([])
+    ax_bar.set_xlim(-0.5, n_combos - 0.5)
+    ax_bar.spines[["top", "right"]].set_visible(False)
+
+    for xi in x:
+        ax_matrix.scatter([xi] * n_cols, range(n_cols), color="#dddddd", s=40, zorder=1)
+        active = np.where(membership[xi])[0]
+        if active.size:
+            ax_matrix.scatter([xi] * active.size, active, color="#333333", s=40, zorder=2)
+            if active.size > 1:
+                ax_matrix.plot([xi, xi], [active.min(), active.max()], color="#333333", zorder=2)
+    ax_matrix.set_yticks(range(n_cols), labels=cols)
+    ax_matrix.set_xticks([])
+    ax_matrix.set_xlim(-0.5, n_combos - 0.5)
+    ax_matrix.set_ylim(-0.5, n_cols - 0.5)
+    for spine in ax_matrix.spines.values():
+        spine.set_visible(False)
+
+    ax_sets.barh(range(n_cols), set_sizes, color="#333333")
+    for yi, s in enumerate(set_sizes):
+        ax_sets.text(s, yi, f"{s} ", ha="right", va="center", rotation=90, fontsize=7)
+    ax_sets.set_ylim(-0.5, n_cols - 0.5)
+    ax_sets.set_xlim(max(int(set_sizes.max()), 1) * 1.15, 0)  # inverted, room for labels
+    ax_sets.set_yticks([])
+    ax_sets.set_xlabel("Set size")
+    ax_sets.spines[["top", "left"]].set_visible(False)
+
+    fig.suptitle("Co-Imperfection Upset Plot")
+    fig.tight_layout()
+    return fig
+
+
 def upset(
     mask_df: pl.DataFrame,
     cols: list[str] | None = None,
@@ -207,9 +283,12 @@ def upset(
     renderer: str | None = "browser",
     save_path: str | Path | None = None,
     save_results: bool = True,
-) -> go.Figure:
+    library: str = "plotly",
+    include_complete: bool = False,
+    max_intersections: int | None = 30,
+) -> "go.Figure | plt.Figure":
     """
-    Visualizes co-imperfection in the DataFrame using an upset plot using upsetty.
+    Visualizes co-imperfection in the DataFrame using an upset plot (upsetty for plotly).
 
     Parameters:
         mask_df (pl.DataFrame): DataFrame with binary values indicating imperfection (1 for missing/noisy/indicated, 0 for present/normal/expected).
@@ -220,6 +299,11 @@ def upset(
         renderer (str): Renderer to use for displaying the plot. Default is "browser".
         save_path (str | Path | None): Path to save the figure. If None, the figure will not be saved.
         save_results (bool): Whether to save the figure to the specified path. Default is False.
+        library (str): "plotly" or "matplotlib". Default is "plotly".
+        include_complete (bool): Matplotlib only. Whether to show the combination without any
+            imperfection (all variables fine). Default is False.
+        max_intersections (int | None): Matplotlib only. Show only the N largest combinations.
+            None shows all. Default is 30.
 
     Returns:
         None: Displays the upset plot visualization.
@@ -227,6 +311,20 @@ def upset(
     if cols is None:
         cols = [c for c in mask_df.columns if c not in [id_col, clock_col, clock_no_col]]
     mask_df = mask_df.select(cols)
+
+    if library.lower() == "matplotlib":
+        fig = _upset_matplotlib(
+            mask_df, cols, include_complete=include_complete, max_intersections=max_intersections
+        )
+        if save_results and save_path:
+            fig.savefig(save_path, dpi=300, bbox_inches="tight")
+            print(f"Upset plot saved to {save_path}")
+        if renderer:
+            plt.show()
+        plt.close(fig)
+        return fig
+    if library.lower() != "plotly":
+        raise ValueError(f"Library '{library}' is not supported. Choose 'plotly' or 'matplotlib'.")
     pd_df = mask_df.to_pandas().astype(bool)
     upset = upsetty.Upset.generate_plot(pd_df)  # ty:ignore[invalid-argument-type]
     if renderer:
