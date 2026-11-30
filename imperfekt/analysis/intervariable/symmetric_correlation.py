@@ -6,6 +6,7 @@ import plotly.figure_factory as ff
 import plotly.graph_objects as go
 import polars as pl
 import scipy.cluster.hierarchy as sch
+from scipy.spatial.distance import squareform
 from scipy.stats import chi2_contingency
 
 ############################################################
@@ -64,6 +65,18 @@ def chi2_intervariable_imperfection_statistics(
             cont[col] = 0
     cont = cont.sort_index().sort_index(axis=1)
     observed = cont.loc[[0, 1], [0, 1]].values
+
+    # A variable that is never (or always) imperfect leaves a row or column of the table
+    # empty: there is no association to test, and chi2_contingency would raise.
+    if (observed.sum(axis=0) == 0).any() or (observed.sum(axis=1) == 0).any():
+        return {
+            "chi2": np.nan,
+            "p_value": np.nan,
+            "dof": 1,
+            "observed": observed,
+            "expected": None,
+            "cramer_v": np.nan,
+        }
 
     chi2, p, dof, expected = chi2_contingency(observed)
 
@@ -375,9 +388,30 @@ def co_imperfection_dendogram(
         save_results (bool): Whether to save the figure to the specified path. Default is False.
         library (str): "plotly" or "matplotlib". Default is "plotly".
     Returns:
-        figure: A Plotly figure object representing the dendrogram of the correlation matrix of imperfection.
+        figure: A Plotly or Matplotlib figure of the dendrogram, or None if fewer than two
+            variables have a varying imperfection indicator.
     """
     pd_corr_matrix = corr_matrix.to_pandas()
+
+    # 0) A variable that is never (or always) imperfect has a constant mask, so its phi to
+    #    every other variable is undefined (NaN). It cannot be placed in the hierarchy.
+    values = pd_corr_matrix.values.astype(float)
+    off_diag = values.copy()
+    np.fill_diagonal(off_diag, np.nan)
+    constant = [c for i, c in enumerate(pd_corr_matrix.columns) if np.all(np.isnan(off_diag[i]))]
+    if constant:
+        print(
+            "Dendrogram: leaving out "
+            + ", ".join(constant)
+            + " (imperfection indicator is constant, correlation undefined)."
+        )
+        pd_corr_matrix = pd_corr_matrix.drop(
+            index=pd_corr_matrix.index[[c in constant for c in pd_corr_matrix.columns]],
+            columns=constant,
+        )
+    if len(pd_corr_matrix.columns) < 2:
+        print("Dendrogram: fewer than two variables with varying imperfection, nothing to cluster.")
+        return None
 
     # 1) Compute the raw distance matrix
     dist = 1.0 - pd_corr_matrix.values
@@ -389,7 +423,8 @@ def co_imperfection_dendogram(
     np.fill_diagonal(dist, 0.0)
 
     # 4) Convert to “condensed” form and run linkage
-    condensed = sch.distance.squareform(dist)
+    dist = np.nan_to_num(dist, nan=1.0)  # undefined pairs count as uncorrelated
+    condensed = squareform(dist, checks=False)
     linkage = sch.linkage(condensed, method="average")
 
     if library.lower() == "matplotlib":

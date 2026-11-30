@@ -180,3 +180,22 @@ def test_asymmetric_correlation_saves_csv_per_pair(tmp_path):
     files = list((tmp_path / "asymmetric").glob("*_statistical_comparison_results.csv"))
     assert len(files) == 6
     assert "mann_whitney_u_p_val_cluster" in pl.read_csv(files[0]).columns
+
+
+@pytest.mark.parametrize("library", ["matplotlib", "plotly"])
+def test_dendrogram_skips_variable_that_is_never_missing(library, monkeypatch):
+    # mar_df keeps its driver (heartrate) fully observed, so its mask is constant and its phi
+    # to every other variable is NaN. That used to break the dendrogram ("Distance matrix
+    # must be symmetric") and abort symmetric_correlation() before the chi-squared test.
+    import plotly.graph_objects as go
+
+    monkeypatch.setattr(go.Figure, "show", lambda *a, **k: None)
+    df = datasets.mar_df(n_cases=20)
+    iv = IntervariableImperfection(df=df, save_path=None, renderer=None, plot_library=library)
+    iv.symmetric_correlation(save_results=False)
+    dendro = iv.results.plots.sc_correlation_dendogram
+    assert dendro is not None
+    assert iv.results.sc_chi2_intervariable_matrix is not None
+    if library == "matplotlib":
+        labels = [t.get_text() for t in dendro.axes[0].get_xticklabels()]
+        assert "heartrate" not in labels and len(labels) == 3

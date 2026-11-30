@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2
+
+### Fixed
+
+- **Dendrogram failed with newer SciPy** (`AttributeError: module 'scipy.cluster.hierarchy'
+  has no attribute 'distance'`, e.g. on Python 3.14). `squareform` is now imported from
+  `scipy.spatial.distance` directly instead of through the no longer re-exported
+  `scipy.cluster.hierarchy.distance`.
+- **A variable that is never (or always) imperfect broke `symmetric_correlation()`.** Its
+  mask is constant, so its phi to every other variable is NaN. The dendrogram raised
+  "Distance matrix must be symmetric", which aborted the method before the chi-squared test.
+  The dendrogram now leaves such variables out (with a note) and returns `None` if fewer than
+  two remain; the chi-squared test returns NaN for pairs involving them instead of raising.
+
 ## 0.7.1
 
 ### Fixed
