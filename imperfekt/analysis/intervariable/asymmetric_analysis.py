@@ -3,23 +3,15 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
+from scipy.stats import rankdata
 
 from imperfekt.analysis.utils import visualization_utils
 from imperfekt.analysis.utils.statistics_utils import mwu_two_subgroups
 
 
 def _average_ranks(values: np.ndarray) -> np.ndarray:
-    """Return average ranks with tie correction."""
-    order = np.argsort(values, kind="mergesort")
-    ranks = np.empty(len(values), dtype=float)
-    ranks[order] = np.arange(1, len(values) + 1, dtype=float)
-    unique_vals, inverse, counts = np.unique(values, return_inverse=True, return_counts=True)
-    for idx, count in enumerate(counts):
-        if count > 1:
-            mask = inverse == idx
-            avg_rank = ranks[mask].mean()
-            ranks[mask] = avg_rank
-    return ranks
+    """Return average ranks with tie correction (ties share the mean of their ranks)."""
+    return rankdata(values, method="average")
 
 
 def _rank_biserial_correlation(indicator: np.ndarray, values: np.ndarray) -> float:

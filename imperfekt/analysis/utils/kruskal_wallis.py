@@ -10,7 +10,7 @@ from scipy import stats
 from scipy.stats import kruskal
 
 from imperfekt.analysis.utils.statistics_utils import (
-    mwu_effect_size_ci,
+    cliffs_delta_ci,
 )
 
 
@@ -221,7 +221,7 @@ def calculate_dcsf_effect_sizes(
         data1 = df[df[group_col] == group1][val_col]
         data2 = df[df[group_col] == group2][val_col]
 
-        mwu_result = mwu_effect_size_ci(data1, data2)
+        mwu_result = cliffs_delta_ci(data1, data2)
         results.append(
             {
                 "group1": group1,

@@ -160,12 +160,12 @@ def mwu_two_subgroups(
     u_stat = stat.statistic
     p_val = stat.pvalue
 
-    # Calculate effect size (r)
-    r = mwu_effect_size_ci(
+    # Effect size: rank-biserial correlation (= Cliff's delta) with Cliff's analytic CI.
+    # Replaces a 1000-iteration bootstrap that dominated runtime on large cohorts.
+    r = cliffs_delta_ci(
         df1_filtered[col1].to_numpy(),
         df2_filtered[col2].to_numpy(),
         confidence_level=0.95,
-        n_bootstrap=1000,
     )
 
     if print_info:
@@ -542,7 +542,7 @@ def spearman_ci(
         return float("nan"), float("nan")
 
     se = np.sqrt(1.06 / (n - 3))
-    z_crit = stats.norm.ppf(1 - (1 - confidence_level) / 2) # default: 1.96 for 95% CI
+    z_crit = stats.norm.ppf(1 - (1 - confidence_level) / 2)  # default: 1.96 for 95% CI
     z = np.arctanh(rho)
     return float(np.tanh(z - z_crit * se)), float(np.tanh(z + z_crit * se))
 
