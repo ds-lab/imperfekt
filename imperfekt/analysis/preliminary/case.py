@@ -5,7 +5,13 @@ from imperfekt.analysis.utils import pretty_printing
 NUMERIC_DTYPES = [pl.Float64, pl.Float32, pl.Int64, pl.Int32]
 
 # Seconds per unit, for expressing value_slope as a rate of change.
-SLOPE_TIME_UNITS = {"second": 1.0, "minute": 60.0, "half-hour": 1800.0, "hour": 3600.0, "day": 86400.0}
+SLOPE_TIME_UNITS = {
+    "second": 1.0,
+    "minute": 60.0,
+    "half-hour": 1800.0,
+    "hour": 3600.0,
+    "day": 86400.0,
+}
 
 CASE_VALUE_METRIC_COLS = [
     "value_mean",
@@ -17,7 +23,7 @@ CASE_VALUE_METRIC_COLS = [
 ]
 
 
-def compute_case_value_metrics(
+def case_metrics(
     df: pl.DataFrame,
     cols: list[str],
     id_col: str = "id",

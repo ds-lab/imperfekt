@@ -8,7 +8,7 @@ import polars as pl
 from scipy.stats import shapiro
 
 from imperfekt.analysis.intravariable import autocorrelation
-from imperfekt.analysis.preliminary.case_metrics import compute_case_value_metrics
+from imperfekt.analysis.preliminary import case as case_module
 from imperfekt.analysis.utils import pretty_printing, visualization_utils
 
 
@@ -411,8 +411,8 @@ class Preliminary:
             min_obs_spread (int): Minimum observations required for value_iqr.
             min_obs_slope (int): Minimum observations required for value_slope. The rate
                 is unbiased but noisy over very short spans; raise this to be stricter.
-            slope_time_unit (str): Time unit of value_slope — "second", "minute", "hour"
-                (default) or "day". Ignored when the clock column is not temporal, where
+            slope_time_unit (str): Time unit of value_slope — "second", "minute", "half-hour",
+                "hour" (default) or "day". Ignored when the clock column is not temporal, where
                 the rate is per observation.
             save_results (bool): Whether to save the CSV to save_path.
 
@@ -424,7 +424,7 @@ class Preliminary:
             path = Path(self.save_path) / "case_metrics"
             path.mkdir(parents=True, exist_ok=True)
 
-        base = compute_case_value_metrics(
+        base = case_module.case_metrics(
             df=self.df,
             cols=self.cols,
             id_col=self.id_col,

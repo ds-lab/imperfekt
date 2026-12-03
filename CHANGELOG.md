@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- **`imperfekt/analysis/preliminary/case_metrics.py` is now `preliminary/case.py`, and
+  `compute_case_value_metrics` is `case.case_metrics`.** The case-level math of every aspect
+  lives in a pure `case.py` (no plots, files or output); the aspect classes call it directly.
+- **The classes' `case_metrics()` no longer run other analyses first.**
+  `IntravariableImperfection.case_metrics()` does not run `column_statistics()` or
+  `gap_statistics()`, `IntervariableImperfection.case_metrics()` not `row_statistics()`, and
+  `Irregularity.case_metrics()` not `interval_statistics()`; so those results (and their plots)
+  are no longer filled as a side effect. Call them explicitly if you need them.
+  `gap_statistics.compute_case_gap_metrics` is removed; its
+  entropy, adherence and centroid are computed in `intravariable/case.py`.
+- **Every case appears in every aspect.** Case metrics of `Irregularity` (cases with at most
+  one occasion) and of `IntervariableImperfection` with `rows="occasions"` (cases without
+  occasion) used to be missing; the top-level table now has a row for every case, and for
+  every (case, variable) pair in the per-variable aspects, with null where a metric is
+  undefined. `Irregularity.case_metrics()` keeps a row (all null) for such cases.
+- **Entropy and adherence share one implementation with a minimum count.** Gap entropy and
+  gap adherence are now null for fewer than `min_intervals` (default 2) gaps, as the interval
+  metrics already were, instead of entropy 0 / adherence 1 for a single gap.
+  `IntravariableImperfection.case_metrics()` has the new parameter `min_intervals`.
+- **`interval_qcod` and `iqr_seconds` use linear interpolation.** `Irregularity` used
+  `nearest` for the quartiles, unlike `value_iqr` and `gap_qcod`; the per-case interval
+  QCOD and IQR change for short interval series.
+- **`indicated_centroid` is defined for cases with fewer than two observed values.** It is
+  computed whenever a value is missing and the case has a time span, no longer depends on the
+  gap table and no longer assumes the clock-number column is called `clock_no`.
+
+### Added
+
+- **`imperfekt.case_metrics(df, ...)`** returns the case-level metrics of all four aspects as
+  one long table `id | aspect | variable | metric | value` (`value` is Float64, `variable` is
+  null for intervariable and irregularity). `Imperfekt.case_metrics()` does the same on the
+  object's mask (including the cohort plausibility mask) and stores it in
+  `case_metrics_table`. `cross_aspect_correlation` is built on this table.
+
+### Fixed
+
+- **Group and event analyses no longer share the `cols` list with the parent object.** The
+  child `Imperfekt` objects received the same list, so `_initial_check()` removing a column
+  that is not in a subset also removed it from the parent. They now get a copy.
+- **Corrected docstrings for `max_pair_overlap` and `pattern_entropy`.** `max_pair_overlap` is
+  0, not null, without co-imperfection; `pattern_entropy` is 0, not null, for a single
+  imperfect row. The behaviour is unchanged.
+
 ## 0.8.0
 
 ### Fixed

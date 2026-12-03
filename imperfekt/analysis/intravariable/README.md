@@ -363,7 +363,7 @@ Analyzes imperfection patterns by calendar/clock time to detect **provider-level
 Computes the four canonical case-level intravariable metrics — one row per (case × variable) —
 and optionally assigns **two independent stratifications** to that same frame.
 
-Runs `column_statistics()` and `gap_statistics()` automatically if not already done.
+Independent of `column_statistics()` and `gap_statistics()`; it neither needs nor runs them.
 
 #### Metrics
 
@@ -383,8 +383,8 @@ of it there is, which is why it has no "more imperfect" direction.
 > **Limitation — gaps at the start or end of a case's timeline**: `time_length` (gap duration in
 > seconds) is `null` for any gap with no preceding or following observation within the same case.
 > Without a bracketing observation the gap boundary is unanchored and its duration undefined.
-> `gap_adh_rate` and `gap_entropy` therefore require at least one gap with a finite duration —
-> both are `null` for a case with only boundary gaps.
+> `gap_adh_rate` and `gap_entropy` therefore require at least `min_intervals` (default 2) gaps
+> with a finite duration and are `null` otherwise.
 
 #### Parameters
 
@@ -392,6 +392,7 @@ of it there is, which is why it has no "more imperfect" direction.
 |-----------|---------|-------------|
 | `bin_resolution_seconds` | 60.0 | Bin width for entropy/adherence computation |
 | `adherence_tolerance` | 0.5 | Fractional tolerance $\epsilon$ for `gap_adh_rate` |
+| `min_intervals` | 2 | Minimum gaps for `gap_adh_rate` and `gap_entropy` |
 | `stratify` | `False` | Also assign imperfection strata (see below) |
 | `save_results` | `True` | Write CSVs to `save_path` |
 

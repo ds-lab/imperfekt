@@ -41,7 +41,6 @@ package Imperfection {
             + assign_strata_cross_variable()
             + run()
             + generate_html_report()
-            + _build_case_metric_base()
             + _stratify_per_variable()
             + _stratify_cross_variable()
             + _build_summary()
@@ -58,10 +57,12 @@ package Imperfection {
         package markov_chain_summary {}
         package autocorrelation {}
         package windowed_significance {}
+        package "case" as intravariable_case {}
         package "html_report_generator" as intravariable_html_report_generator {}
 
 
         windowed_significance ---[hidden]up- IntravariableImperfection
+        intravariable_case ---[hidden]up- IntravariableImperfection
         column_statistics ---[hidden]up- IntravariableImperfection
         gap_statistics---[hidden]up- IntravariableImperfection
         date_time_statistics ---[hidden]up- IntravariableImperfection
@@ -135,6 +136,7 @@ package Imperfection {
             - save_path: Path
             - plot_library: str
             - renderer: str
+            - rows: str
             - results: IntervariableResults
             {static} CASE_METRIC_COLS: list
             {static} INVERTED_AXES: frozenset
@@ -156,6 +158,7 @@ package Imperfection {
             + run()
             + generate_html_report()
             + _build_summary()
+            + _restrict_to_occasions()
             + _path()
             + _generate_clock_no_col()
 
@@ -169,6 +172,7 @@ package Imperfection {
         package marmnar {}
         package symmetric_correlation {}
         package asymmetric_analysis {}
+        package "case" as intervariable_case {}
         package "html_report_generator" as intervariable_html_report_generator {}
 
         row_statistics --[hidden]up- IntervariableImperfection
@@ -176,6 +180,7 @@ package Imperfection {
         marmnar --[hidden]up- IntervariableImperfection
         symmetric_correlation --[hidden]up- IntervariableImperfection
         asymmetric_analysis --[hidden]up- IntervariableImperfection
+        intervariable_case --[hidden]up- IntervariableImperfection
         intervariable_html_report_generator --[hidden]up- IntervariableImperfection
 
         ' ----------------------------
@@ -191,6 +196,8 @@ package Imperfection {
             - mar_mnar_results: pl.DataFrame
             - sc_symmetric_correlation: pl.DataFrame
             - sc_symmetric_crosscorrelation: dict<pl.DataFrame>
+            - sc_chi2_intervariable_matrix: pl.DataFrame
+            - sc_row_set_sensitivity: pl.DataFrame
             - ac_asymmetric_statistical_results: dict<pl.DataFrame>
             - ac_asymmetric_crosscorrelation: dict<pl.DataFrame>
             - cm_case_metrics: pl.DataFrame
@@ -234,6 +241,7 @@ package Imperfection {
             - df: pl.DataFrame
             - id_col: str
             - clock_col: str
+            - cols: list
             - save_path: Path
             - plot_library: str
             - renderer: str
@@ -263,9 +271,11 @@ package Imperfection {
         ' ----------------------------
         package interval_statistics {}
         package burstiness {}
+        package "case" as irregularity_case {}
 
         interval_statistics --[hidden]up- Irregularity
         burstiness --[hidden]up- Irregularity
+        irregularity_case --[hidden]up- Irregularity
 
         ' ----------------------------
         ' Container for computed tables
@@ -338,10 +348,10 @@ package Imperfection {
         ' ----------------------------
         ' Dedicated sub‑package
         ' ----------------------------
-        package "case_metrics" as preliminary_case_metrics {}
+        package "case" as preliminary_case {}
         package "html_report_generator" as preliminary_html_report_generator {}
 
-        preliminary_case_metrics --[hidden]up- Preliminary
+        preliminary_case --[hidden]up- Preliminary
         preliminary_html_report_generator --[hidden]up- Preliminary
 
         class PreliminaryResults {
@@ -394,11 +404,14 @@ package Imperfection {
         - plausibility_scope: str
         - plausibility_missing_as: str
         - plausibility_reference_ranges: dict
+        - intervariable_rows: str
         - missingness_mask: pl.DataFrame
+        - mask: pl.DataFrame
         - preliminary: Preliminary
         - intravariable: IntravariableImperfection
         - intervariable: IntervariableImperfection
         - irregularity: Irregularity
+        - case_metrics_table: pl.DataFrame
         - group_results: dict
         - event_results: dict
         - group_comparison_descriptives: pl.DataFrame
@@ -408,11 +421,11 @@ package Imperfection {
         - cross_aspect_correlations: pl.DataFrame
         - cross_aspect_correlation_matrix: pl.DataFrame
         {static} _GROUP_COMPARISON_ASPECTS: tuple
-        {static} _CROSS_ASPECT_SCHEMA: dict
 
         .. operations ..
         + __init__()
         + run()
+        + case_metrics()
         + run_grouped_analysis()
         + run_event_based_analysis()
         + cross_aspect_correlation()
@@ -424,13 +437,16 @@ package Imperfection {
         + _plot_group_differences()
         + _plot_aspect_descriptives()
         + _report_group_differences()
-        + _collect_case_metric_axes()
+        + _case_metric_axes()
         + _build_correlation_matrix()
         + _report_cross_aspect_correlation()
         + _path()
         + _generate_clock_no_col()
         + _initial_check()
     }
+
+    package case_metrics {}
+    case_metrics --[hidden]up- Imperfekt
 
     ' Associations for Imperfekt dependencies
     Imperfekt *-- Preliminary

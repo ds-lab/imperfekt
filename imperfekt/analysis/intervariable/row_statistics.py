@@ -233,10 +233,13 @@ def compute_case_intervariable_metrics(
         missing_variable_breadth  : Fraction of variables that have any missingness for this case.
         pattern_entropy           : Normalised Shannon entropy over per-row missingness bitmasks
                                     (computed on imperfect rows only). 0 = always the same co-dropout
-                                    pattern; 1 = maximally varied. Null if fewer than 2 imperfect rows.
+                                    pattern; 1 = maximally varied. 0 for a single imperfect row (one
+                                    pattern); null only without imperfect rows.
         max_pairwise_co_missingness: Max over all variable pairs of
                                      count(A AND B missing) / min(count(A missing), count(B missing)).
-                                     Null if no pair has any co-missingness.
+                                     A pair with a never-imperfect variable counts as 0, so the metric
+                                     is 0 (not null) without co-missingness; null only for fewer than
+                                     two variables.
 
     Parameters:
         mask_df (pl.DataFrame): Binary mask (1=imperfect, 0=observed) with columns

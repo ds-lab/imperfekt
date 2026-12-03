@@ -105,9 +105,12 @@ def test_irregularity_gridded_equals_raw(raw, gridded):
     for irr in (on_raw, on_grid):
         irr.case_metrics(stratify=False, save_results=False)
         irr.dominant_frequency(save_results=False)
+        irr.interval_statistics(save_results=False)
 
+    # The case without occasions is part of the grid frame only; it has its own row (all null)
+    # and is covered by test_case_without_occasions_appears_in_every_aspect_with_null_metrics.
     assert_frame_equal(
-        sorted_metrics(on_grid.results.cm_case_metrics),
+        sorted_metrics(on_grid.results.cm_case_metrics.filter(pl.col("id") != EMPTY_ID)),
         sorted_metrics(on_raw.results.cm_case_metrics),
     )
     assert_frame_equal(on_grid.results.ins_global_statistics, on_raw.results.ins_global_statistics)
@@ -149,9 +152,11 @@ def test_intervariable_occasions_gridded_equals_raw(raw, gridded):
     assert on_grid.rows == "occasions"
     for iv in (on_raw, on_grid):
         iv.case_metrics(save_results=False)
+        iv.row_statistics(save_results=False)
 
+    # The case without occasions is part of the grid frame only (see the irregularity test).
     assert_frame_equal(
-        sorted_metrics(on_grid.results.cm_case_metrics),
+        sorted_metrics(on_grid.results.cm_case_metrics.filter(pl.col("id") != EMPTY_ID)),
         sorted_metrics(on_raw.results.cm_case_metrics),
     )
     assert_frame_equal(
@@ -240,15 +245,20 @@ def test_intravariable_keeps_every_grid_row(raw, gridded):
 # --------------------------------------------------------------------------- #
 
 
-def test_case_without_occasions_drops_out_of_inter_and_irregularity(gridded):
+def test_case_without_occasions_appears_in_every_aspect_with_null_metrics(gridded):
     imp = imperfekt(gridded)
-    imp.intravariable.case_metrics(save_results=False)
-    imp.intervariable.case_metrics(save_results=False)
-    imp.irregularity.case_metrics(save_results=False)
+    long = imp.case_metrics()
 
-    assert EMPTY_ID in imp.intravariable.results.cm_case_metrics["id"].to_list()
-    assert EMPTY_ID not in imp.intervariable.results.cm_case_metrics["id"].to_list()
-    assert EMPTY_ID not in imp.irregularity.results.cm_case_metrics["id"].to_list()
+    empty = long.filter(pl.col("id") == EMPTY_ID)
+    assert set(empty["aspect"]) == {"preliminary", "intravariable", "intervariable", "irregularity"}
+    # Nothing is defined without an occasion, except the intravariable imperfection burden.
+    for aspect in ("preliminary", "intervariable", "irregularity"):
+        assert (
+            empty.filter(pl.col("aspect") == aspect)["value"].null_count()
+            == empty.filter(pl.col("aspect") == aspect).height
+        ), aspect
+    burden = empty.filter(pl.col("metric") == "indicated_pct")
+    assert burden.height == len(VITALS) and (burden["value"] == 100.0).all()
 
 
 def test_plausibility_occasions_come_from_raw_values(gridded):

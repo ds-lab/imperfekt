@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from imperfekt.analysis import case_metrics as case_metrics_module
 from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
 from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
 from imperfekt.analysis.irregularity.irregularity import Irregularity
@@ -52,8 +53,8 @@ class Imperfekt:
         intervals between observation occasions (rows with at least one non-null value in
         cols). Intervariable uses the rows chosen by ``intervariable_rows``. Preliminary uses
         only observed values, so the row set does not matter there. Consequently a case
-        without any occasion appears in the intravariable results but not in the
-        irregularity or (with "occasions") intervariable results.
+        without any occasion has null metrics in the irregularity and (with "occasions")
+        intervariable case metrics, but still has a row in every aspect.
 
         Parameters:
             df (pl.DataFrame): The dataframe to analyze.
@@ -224,6 +225,9 @@ class Imperfekt:
         self.group_comparison_posthoc: pl.DataFrame | None = None
         self.group_comparison_plots: dict = {}
 
+        # Case-level metrics of all aspects, populated by case_metrics()
+        self.case_metrics_table: pl.DataFrame | None = None
+
         # Cross-aspect metric orthogonality
         self.cross_aspect_correlations: pl.DataFrame | None = None
         self.cross_aspect_correlation_matrix: pl.DataFrame | None = None
@@ -240,7 +244,8 @@ class Imperfekt:
         To run each analysis individually and define parameters, call their respective run methods, e.g.: <imperfect_object>.preliminary.run(save_results=True,lags=10,use='pairwise').
         Access results using <imperfect_object>.preliminary.results, <imperfect_object>.intravariable.results, and <imperfect_object>.intervariable.results.
         ``case_metrics`` is computed for all four aspects (preliminary, irregularity,
-        intravariable, intervariable) and available as ``results.cm_case_metrics``.
+        intravariable, intervariable) and available as ``results.cm_case_metrics``. The
+        same metrics as one long table come from ``Imperfekt.case_metrics()``.
 
         Parameters:
             save_results (bool): If True, saves the results of the analysis.
@@ -271,6 +276,48 @@ class Imperfekt:
             pretty_printing.rich_info("Full analysis complete.")
         if generate_html:
             self.generate_html_reports(addition_to_title=addition_to_title)
+
+    def case_metrics(
+        self,
+        include_observed_values: bool = True,
+        bin_resolution_seconds: float = 60.0,
+        adherence_tolerance: float = 0.5,
+        min_intervals: int = 2,
+        min_obs_spread: int = 2,
+        min_obs_slope: int = 2,
+        slope_time_unit: str = "hour",
+    ) -> pl.DataFrame:
+        """
+        Compute the case-level metrics of all four aspects as one long table.
+
+        Uses the imperfection mask of this object, so with ``imperfection="plausibility"``
+        the plausibility bounds are those fitted on the whole cohort. Every case appears in
+        every aspect (null where a metric is undefined); see ``imperfekt.case_metrics`` for
+        the layout of the table and the parameters.
+
+        Results stored in:
+            self.case_metrics_table — columns id_col, aspect, variable, metric, value
+
+        Returns:
+            pl.DataFrame: The long table, also stored on self.case_metrics_table.
+        """
+        self.case_metrics_table = case_metrics_module.case_metrics(
+            self.df,
+            id_col=self.id_col,
+            clock_col=self.clock_col,
+            clock_no_col=self.clock_no_col,
+            cols=self.cols,
+            intervariable_rows=self.intervariable_rows,
+            include_observed_values=include_observed_values,
+            bin_resolution_seconds=bin_resolution_seconds,
+            adherence_tolerance=adherence_tolerance,
+            min_intervals=min_intervals,
+            min_obs_spread=min_obs_spread,
+            min_obs_slope=min_obs_slope,
+            slope_time_unit=slope_time_unit,
+            mask=self.mask,
+        )
+        return self.case_metrics_table
 
     def run_grouped_analysis(
         self,
@@ -377,7 +424,7 @@ class Imperfekt:
                 id_col=self.id_col,
                 clock_col=self.clock_col,
                 clock_no_col=self.clock_no_col,
-                cols=self.cols,
+                cols=list(self.cols),
                 alpha=self.alpha,
                 save_path=group_save_path,
                 plot_library=self.plot_library,
@@ -847,76 +894,36 @@ class Imperfekt:
                 )
             )
 
-    def _collect_case_metric_axes(
-        self,
-        include_observed_values: bool,
-        variables: list | None,
-        save_results: bool,
+    def _case_metric_axes(
+        self, include_observed_values: bool, variables: list | None
     ) -> tuple[pl.DataFrame | None, dict]:
         """
-        Gather every aspect's case-level metrics into one case-per-row frame.
+        Pivot the long case-metric table into one case-per-row frame.
 
         Axis names are ``{variable}_{metric}`` for the per-variable aspects and
         ``{metric}`` for the rest, prefixed with the aspect only where two aspects would
-        otherwise claim the same name.
+        otherwise claim the same name. Computes the table if it does not exist yet.
 
         Parameters:
             include_observed_values (bool): Include the preliminary aspect's metrics.
             variables (list | None): Variables to include for the per-variable aspects.
-            save_results (bool): Passed to any case_metrics() call that has to be made.
 
         Returns:
             tuple: (wide frame or None, axis name -> {aspect, variable, metric}).
         """
         keep_variables = variables if variables is not None else self.cols
-        long_frames = []
+        if self.case_metrics_table is None:
+            self.case_metrics()
 
-        for aspect, attr, module_cls, facet_col, family in self._GROUP_COMPARISON_ASPECTS:
-            if family == "observed_values" and not include_observed_values:
-                continue
-
-            module = getattr(self, attr)
-            if module.results.cm_case_metrics is None:
-                module.case_metrics(save_results=save_results)
-            metrics = module.results.cm_case_metrics
-
-            if metrics is None or metrics.height == 0:
-                pretty_printing.rich_warning(
-                    f"No {aspect} case metrics available — aspect excluded from the "
-                    "cross-aspect correlation."
-                )
-                continue
-
-            metric_cols = [c for c in module_cls.CASE_METRIC_COLS if c in metrics.columns]
-            if not metric_cols:
-                continue
-
-            # A non-faceted aspect is the faceted case with a single, null variable.
-            variable = (
-                pl.col(facet_col)
-                if facet_col is not None and facet_col in metrics.columns
-                else pl.lit(None, dtype=pl.Utf8)
-            )
-            long_frames.append(
-                metrics.select(
-                    pl.col(self.id_col),
-                    variable.alias("variable"),
-                    pl.col(metric_cols).cast(pl.Float64),
-                )
-                .filter(pl.col("variable").is_null() | pl.col("variable").is_in(keep_variables))
-                .unpivot(
-                    index=[self.id_col, "variable"],
-                    on=metric_cols,
-                    variable_name="metric",
-                    value_name="value",
-                )
-                .with_columns(pl.lit(aspect).alias("aspect"))
-            )
-
-        if not long_frames:
+        tidy = self.case_metrics_table.filter(
+            pl.col("variable").is_null() | pl.col("variable").is_in(keep_variables)
+        )
+        if not include_observed_values:
+            tidy = tidy.filter(pl.col("aspect") != "preliminary")
+        if tidy.height == 0:
             return None, {}
 
-        tidy = pl.concat(long_frames).with_columns(
+        tidy = tidy.with_columns(
             pl.when(pl.col("variable").is_null())
             .then(pl.col("metric"))
             .otherwise(pl.col("variable") + "_" + pl.col("metric"))
@@ -929,14 +936,6 @@ class Imperfekt:
             .otherwise(pl.col("axis"))
             .alias("axis")
         )
-
-        duplicates = tidy.height - tidy.unique(subset=[self.id_col, "axis"]).height
-        if duplicates:
-            pretty_printing.rich_warning(
-                f"{duplicates} duplicate (case, metric) value(s) across the case metric "
-                "frames; keeping the first of each."
-            )
-            tidy = tidy.unique(subset=[self.id_col, "axis"], keep="first", maintain_order=True)
 
         meta = {
             row["axis"]: {
@@ -968,9 +967,10 @@ class Imperfekt:
         the two apart.
 
         Cases are joined by id across aspects, and each pair uses the cases defined on
-        both axes (n_complete_cases). A case without any observation occasion has no
-        irregularity or (by default) intervariable metrics, so pairs involving those
-        aspects can rest on fewer cases than intravariable pairs.
+        both axes (n_complete_cases). A case without any observation occasion has null
+        irregularity and (by default) intervariable metrics, so pairs involving those
+        aspects can rest on fewer cases than intravariable pairs. The metrics are taken
+        from ``case_metrics_table``, which is computed first if it does not exist.
 
         Note that some pairs are related by construction and are expected to correlate:
         ``avg_indicated_pct`` is ``co_concentration`` scaled by the fraction of imperfect
@@ -999,9 +999,7 @@ class Imperfekt:
             path = self.save_path / "cross_aspect_correlation"
             path.mkdir(parents=True, exist_ok=True)
 
-        joined, meta = self._collect_case_metric_axes(
-            include_observed_values, variables, save_results
-        )
+        joined, meta = self._case_metric_axes(include_observed_values, variables)
         axes = list(meta)
 
         # Schema of the cross-aspect correlation table, used to build a typed empty result.
@@ -1242,7 +1240,7 @@ class Imperfekt:
                 id_col=self.id_col,
                 clock_col=self.clock_col,
                 clock_no_col=self.clock_no_col,
-                cols=self.cols,
+                cols=list(self.cols),
                 alpha=self.alpha,
                 save_path=event_save_path / label if event_save_path is not None else None,
                 plot_library=self.plot_library,

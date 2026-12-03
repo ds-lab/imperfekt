@@ -5,6 +5,8 @@ import numpy as np
 import plotly.graph_objects as go
 import polars as pl
 
+from imperfekt.analysis.utils import case_stats as case_stats_module
+
 ############################################################
 #        Per-Case and Global Interval Statistics           #
 ############################################################
@@ -27,6 +29,7 @@ def compute_case_interval_statistics(
             id, n_intervals, mean_seconds, median_seconds, std_seconds,
             cv, iqr_seconds, min_seconds, max_seconds.
     """
+    durations = delta_t_df.select(id_col, pl.col("interval_seconds").alias("seconds"))
     case_stats = (
         delta_t_df.group_by(id_col)
         .agg(
@@ -34,23 +37,10 @@ def compute_case_interval_statistics(
             pl.col("interval_seconds").mean().alias("mean_seconds"),
             pl.col("interval_seconds").median().alias("median_seconds"),
             pl.col("interval_seconds").std().alias("std_seconds"),
-            pl.col("interval_seconds").quantile(0.25, interpolation="nearest").alias("q25_seconds"),
-            pl.col("interval_seconds").quantile(0.75, interpolation="nearest").alias("q75_seconds"),
             pl.col("interval_seconds").min().alias("min_seconds"),
             pl.col("interval_seconds").max().alias("max_seconds"),
         )
-        .with_columns(
-            (pl.col("q75_seconds") - pl.col("q25_seconds")).alias("iqr_seconds"),
-            (
-                (pl.col("q75_seconds") - pl.col("q25_seconds"))
-                / (pl.col("q75_seconds") + pl.col("q25_seconds"))
-            ).alias("qcod"),
-            pl.when(pl.col("mean_seconds") != 0)
-            .then(pl.col("std_seconds") / pl.col("mean_seconds"))
-            .otherwise(None)
-            .alias("cv"),
-        )
-        .drop(["q25_seconds", "q75_seconds"])
+        .join(case_stats_module.dispersion(durations, by=[id_col]), on=id_col, how="left")
         .select(
             [
                 id_col,
@@ -59,7 +49,7 @@ def compute_case_interval_statistics(
                 "median_seconds",
                 "std_seconds",
                 "cv",
-                "iqr_seconds",
+                pl.col("iqr").alias("iqr_seconds"),
                 "qcod",
                 "min_seconds",
                 "max_seconds",
@@ -67,10 +57,6 @@ def compute_case_interval_statistics(
         )
         .sort(id_col)
     )
-
-    # Preserve cases that have 0 intervals (single-observation cases)
-    all_cases = delta_t_df.select(pl.col(id_col).unique()).sort(id_col)
-    case_stats = all_cases.join(case_stats, on=id_col, how="left")
 
     return case_stats
 
@@ -225,144 +211,21 @@ def compute_case_interval_entropy_adherence(
                                      interval for adherence_rate computation. E.g. 0.5 means
                                      within [dominant * 0.5, dominant * 1.5].
         min_intervals (int): Minimum number of intervals required to compute metrics.
-                             Cases with fewer intervals receive NaN for all metrics.
+                             Cases with fewer intervals receive null for all metrics.
 
     Returns:
         pl.DataFrame: One row per case with columns:
             id, entropy_bits, normalized_entropy, adherence_rate, n_adhering_intervals.
-            Cases with fewer than min_intervals intervals receive NaN for all metrics.
+            Cases with fewer than min_intervals intervals receive null for all metrics.
     """
-    # All cases — needed to preserve those with insufficient intervals
-    all_cases = delta_t_df.select(pl.col(id_col).unique()).sort(id_col)
-
-    # Step 1: bin every interval row
-    binned = delta_t_df.with_columns(
-        (pl.col("interval_seconds") / bin_resolution_seconds)
-        .round(0)
-        .cast(pl.Int64)
-        .alias("interval_bin")
-    )
-
-    # Step 2: per-case per-bin counts
-    case_bin_counts = binned.group_by([id_col, "interval_bin"]).agg(pl.len().alias("bin_count"))
-
-    # Step 3: per-case total intervals
-    case_totals = binned.group_by(id_col).agg(pl.len().alias("n_total"))
-
-    # Step 4: join totals back and compute per-bin fraction
-    case_bin_counts = (
-        case_bin_counts.join(case_totals, on=id_col, how="left")
-        .with_columns((pl.col("bin_count").cast(pl.Float64) / pl.col("n_total")).alias("fraction"))
-        .with_columns(
-            # entropy contribution: -p * log2(p); safe because fraction > 0 by construction
-            (-pl.col("fraction") * pl.col("fraction").log(base=2.0)).alias("entropy_contrib")
-        )
-    )
-
-    # Step 5: per-case entropy, dominant bin, and n_unique_bins
-    case_entropy = (
-        case_bin_counts.group_by(id_col)
-        .agg(
-            # .sort() before .sum() is not cosmetic: polars aggregates groups in
-            # parallel with no guaranteed element order, and float addition is not
-            # associative, so an unsorted sum makes the entropy differ in its last
-            # digits between runs. Sorting pins a canonical order and makes the
-            # metric reproducible.
-            pl.col("entropy_contrib").sort().sum().alias("entropy_bits"),
-            pl.col("interval_bin").count().cast(pl.Int64).alias("n_unique_bins"),
-            # dominant bin = the bin_count argmax (sort descending, take first)
-            pl.col("interval_bin")
-            .sort_by(["bin_count", "interval_bin"], descending=True)
-            .first()
-            .alias("dominant_bin"),
-        )
-        .join(case_totals, on=id_col, how="left")
-    )
-
-    # Step 6: normalized entropy — scale to [0, 1]; 0 when n_unique_bins == 1
-    case_entropy = case_entropy.with_columns(
-        pl.when(pl.col("n_unique_bins") > 1)
-        .then(pl.col("entropy_bits") / pl.col("n_unique_bins").cast(pl.Float64).log(base=2.0))
-        .otherwise(0.0)
-        .alias("normalized_entropy")
-    )
-
-    # Step 7: per-case adherence against each case's own dominant interval
-    case_entropy = case_entropy.with_columns(
-        (pl.col("dominant_bin") * bin_resolution_seconds).alias("dominant_interval_seconds")
-    )
-
-    binned_with_dominant = binned.join(
-        case_entropy.select([id_col, "dominant_interval_seconds"]),
-        on=id_col,
-        how="left",
-    )
-
-    adherence_df = (
-        binned_with_dominant.with_columns(
-            pl.col("interval_seconds")
-            .is_between(
-                pl.col("dominant_interval_seconds") * (1.0 - adherence_tolerance),
-                pl.col("dominant_interval_seconds") * (1.0 + adherence_tolerance),
-            )
-            .cast(pl.Int32)
-            .alias("adheres")
-        )
-        .group_by(id_col)
-        .agg(
-            pl.col("adheres").sum().alias("n_adhering_intervals"),
-            pl.len().alias("n_total_for_adherence"),
-        )
-        .with_columns(
-            (
-                pl.col("n_adhering_intervals").cast(pl.Float64) / pl.col("n_total_for_adherence")
-            ).alias("adherence_rate")
-        )
-    )
-
-    # Step 8: assemble and left-join all_cases to preserve those with 0 intervals
-    result = (
-        all_cases.join(
-            case_entropy.select([id_col, "entropy_bits", "normalized_entropy"]),
-            on=id_col,
-            how="left",
-        )
-        .join(
-            adherence_df.select([id_col, "adherence_rate", "n_adhering_intervals"]),
-            on=id_col,
-            how="left",
-        )
-        .join(case_totals, on=id_col, how="left")
-    )
-
-    # Step 9: null out cases with fewer than min_intervals intervals
-    result = (
-        result.with_columns(
-            pl.when(pl.col("n_total").fill_null(0) < min_intervals)
-            .then(None)
-            .otherwise(pl.col("entropy_bits"))
-            .alias("entropy_bits"),
-            pl.when(pl.col("n_total").fill_null(0) < min_intervals)
-            .then(None)
-            .otherwise(pl.col("normalized_entropy"))
-            .alias("normalized_entropy"),
-            pl.when(pl.col("n_total").fill_null(0) < min_intervals)
-            .then(None)
-            .otherwise(pl.col("adherence_rate"))
-            .alias("adherence_rate"),
-            pl.when(pl.col("n_total").fill_null(0) < min_intervals)
-            .then(None)
-            .otherwise(pl.col("n_adhering_intervals").cast(pl.Float64))
-            .alias("n_adhering_intervals"),
-        )
-        .drop("n_total")
-        .select(
-            [id_col, "entropy_bits", "normalized_entropy", "adherence_rate", "n_adhering_intervals"]
-        )
-        .sort(id_col)
-    )
-
-    return result
+    durations = delta_t_df.select(id_col, pl.col("interval_seconds").alias("seconds"))
+    return case_stats_module.entropy_adherence(
+        durations,
+        by=[id_col],
+        bin_resolution_seconds=bin_resolution_seconds,
+        adherence_tolerance=adherence_tolerance,
+        min_n=min_intervals,
+    ).sort(id_col)
 
 
 ############################################################

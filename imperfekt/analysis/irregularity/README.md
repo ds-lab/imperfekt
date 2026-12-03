@@ -270,8 +270,8 @@ where $\delta_i^* = b_i^* \cdot r$ is the center of case $i$'s own dominant bin 
 Computes the four canonical case-level irregularity metrics — one row per case — and
 optionally assigns each case to an irregularity quadrant.
 
-Runs `interval_statistics()` automatically if not already done. Reuses
-`case_entropy_adherence()` results if already computed.
+Independent of `interval_statistics()` and `case_entropy_adherence()`; it neither needs nor runs
+them. A case with at most one observation occasion gets a row with null metrics.
 
 #### Metrics
 

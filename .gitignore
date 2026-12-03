@@ -25,3 +25,6 @@ venv/
 Thumbs.db
 
 .devcontainer
+# Test fixtures (snapshots) must be tracked despite the data/ and *.csv rules above
+!tests/data/
+!tests/data/*.csv

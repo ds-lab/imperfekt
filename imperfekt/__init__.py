@@ -8,6 +8,7 @@ This library provides tools for:
 """
 
 from imperfekt import datasets
+from imperfekt.analysis.case_metrics import case_metrics
 from imperfekt.analysis.imperfekt import Imperfekt
 from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
 from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
@@ -23,6 +24,7 @@ __all__ = [
     "Irregularity",
     "Preliminary",
     "FeatureGenerator",
+    "case_metrics",
     "datasets",
     "__version__",
 ]

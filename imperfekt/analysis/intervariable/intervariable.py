@@ -15,6 +15,9 @@ from imperfekt.analysis.intervariable import (
     row_statistics,
     symmetric_correlation,
 )
+from imperfekt.analysis.intervariable import (
+    case as case_module,
+)
 from imperfekt.analysis.utils import (
     masking,
     pretty_printing,
@@ -1206,7 +1209,8 @@ class IntervariableImperfection:
         Q_gamma / Q_delta quadrant obtained by median-bisecting the least-correlated
         (most orthogonal) pair of the above metrics.
 
-        Runs row_statistics() automatically if not already done.
+        Computed by intervariable.case.case_metrics() on this object's mask (the rows chosen by
+        ``rows``); row_statistics() does not have to run first and nothing is plotted.
 
         Results stored in:
             self.results.cm_case_metrics          — one row per case
@@ -1226,30 +1230,7 @@ class IntervariableImperfection:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        if self.results.rs_case_level_statistics is None:
-            self.row_statistics(save_results=save_results)
-
-        base = row_statistics.compute_case_intervariable_metrics(
-            mask_df=self.mask,
-            cols=self.cols,
-            id_col=self.id_col,
-            clock_col=self.clock_col,
-            clock_no_col=self.clock_no_col,
-        )
-        if base is None:
-            pretty_printing.rich_warning(
-                "Could not compute intervariable case metrics (no complete cases?)."
-            )
-            return self
-
-        base = base.rename(
-            {
-                "avg_indicated_vars_pct": "avg_indicated_pct",
-                "co_missingness_concentration": "co_concentration",
-                "missing_variable_breadth": "breadth",
-                "max_pairwise_co_missingness": "max_pair_overlap",
-            }
-        )
+        base = case_module.case_metrics(mask=self.mask, cols=self.cols, id_col=self.id_col)
 
         metric_cols = [self.id_col, *self.CASE_METRIC_COLS]
 

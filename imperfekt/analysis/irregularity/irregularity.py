@@ -6,8 +6,9 @@ from scipy.stats import spearmanr
 
 from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.irregularity import burstiness as burstiness_module
+from imperfekt.analysis.irregularity import case as case_module
 from imperfekt.analysis.irregularity import interval_statistics as interval_statistics_module
-from imperfekt.analysis.utils import masking, pretty_printing, stratification, visualization_utils
+from imperfekt.analysis.utils import pretty_printing, stratification, visualization_utils
 
 
 class IrregularityPlots:
@@ -187,39 +188,8 @@ class Irregularity:
             pl.DataFrame: Sorted DataFrame with an additional "interval_seconds" column.
         """
         if self._delta_t_df is None:
-            sorted_df = self.df.filter(masking.occasion_filter(self.cols)).sort(
-                [self.id_col, self.clock_col]
-            )
-            clock_dtype = sorted_df[self.clock_col].dtype
-
-            is_temporal = (
-                clock_dtype == pl.Datetime
-                or clock_dtype == pl.Date
-                or clock_dtype == pl.Duration
-                or str(clock_dtype).startswith("Datetime")
-            )
-
-            if is_temporal:
-                intervals = (
-                    pl.col(self.clock_col)
-                    .diff()
-                    .over(self.id_col)
-                    .dt.total_seconds()
-                    .alias("interval_seconds")
-                )
-            else:
-                intervals = (
-                    pl.col(self.clock_col)
-                    .diff()
-                    .over(self.id_col)
-                    .cast(pl.Float64)
-                    .alias("interval_seconds")
-                )
-
-            self._delta_t_df = (
-                sorted_df.with_columns(intervals)
-                .filter(pl.col("interval_seconds").is_not_null())
-                .filter(pl.col("interval_seconds") > 0)
+            self._delta_t_df = case_module.compute_intervals(
+                self.df, self.cols, self.id_col, self.clock_col
             )
         return self._delta_t_df
 
@@ -599,7 +569,8 @@ class Irregularity:
             interval_cv        : σ(Δt) / μ(Δt), the coefficient of variation.
                                  Unbounded ≥ 0; the only unbounded metric.
             interval_qcod      : (Q3 − Q1) / (Q3 + Q1), the quartile coefficient of
-                                 dispersion — a robust counterpart to interval_cv
+                                 dispersion (linear interpolation) — a robust counterpart
+                                 to interval_cv
             interval_adh_rate  : fraction of intervals within the adherence tolerance
                                  of the case's dominant interval
                                  (inverted: low adherence = high irregularity)
@@ -615,8 +586,9 @@ class Irregularity:
         cohort is passed in, so labels from separately-fitted cohorts are not comparable
         — use assign_strata() with externally-fitted thresholds when you need that.
 
-        Runs interval_statistics() automatically if not already done. If
-        case_entropy_adherence() has already been run, reuses those results.
+        Computed by irregularity.case.case_metrics() on this object's frame; neither
+        interval_statistics() nor case_entropy_adherence() has to run first. Every case of the
+        frame gets a row; cases with at most one observation occasion have null metrics.
 
         Results stored in:
             self.results.cm_case_metrics          — one row per case
@@ -639,38 +611,15 @@ class Irregularity:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        # Get or compute all necessary metrics for axis selection
-        if self.results.ins_case_statistics is None:
-            self.interval_statistics(save_results=save_results)
-
-        if self.results.ea_case_entropy_adherence is not None:
-            entropy_df = self.results.ea_case_entropy_adherence
-        else:
-            delta_t_df = self._compute_intervals()
-            entropy_df = interval_statistics_module.compute_case_interval_entropy_adherence(
-                delta_t_df,
-                id_col=self.id_col,
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-                min_intervals=min_intervals,
-            )
-
-        base = self.results.ins_case_statistics.select(  # ty:ignore[unresolved-attribute]
-            [
-                self.id_col,
-                pl.col("cv").alias("interval_cv"),
-                pl.col("qcod").alias("interval_qcod"),
-            ]
-        ).join(
-            entropy_df.select(
-                [
-                    self.id_col,
-                    pl.col("normalized_entropy").alias("interval_entropy"),
-                    pl.col("adherence_rate").alias("interval_adh_rate"),
-                ]
-            ),
-            on=self.id_col,
-            how="left",
+        base = case_module.case_metrics(
+            df=self.df,
+            cols=self.cols,
+            id_col=self.id_col,
+            clock_col=self.clock_col,
+            case_ids=self.df[self.id_col].unique(),
+            bin_resolution_seconds=bin_resolution_seconds,
+            adherence_tolerance=adherence_tolerance,
+            min_intervals=min_intervals,
         )
 
         metric_cols = [self.id_col, *self.CASE_METRIC_COLS]

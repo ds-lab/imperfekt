@@ -15,6 +15,9 @@ from imperfekt.analysis.intravariable import (
     markov_chain_summary,
     windowed_significance,
 )
+from imperfekt.analysis.intravariable import (
+    case as case_module,
+)
 from imperfekt.analysis.utils import (
     masking,
     pretty_printing,
@@ -771,11 +774,16 @@ class IntravariableImperfection:
         self,
         bin_resolution_seconds: float = 60.0,
         adherence_tolerance: float = 0.5,
+        min_intervals: int = 2,
         stratify: bool = False,
         save_results: bool = True,
     ) -> "IntravariableImperfection":
         """
         Compute the case-level intravariable imperfection metrics, one row per (case, variable).
+
+        The metrics come from intravariable.case.case_metrics() on this object's mask; no
+        other analysis has to run first and nothing is plotted. Every (case, variable) pair
+        gets a row, with null where a metric is undefined.
 
         Metrics (T = timestamps, T_i = timestamps where the variable is imperfect):
             indicated_pct      : |T_i| / T — overall imperfection burden, on [0, 100]
@@ -785,6 +793,7 @@ class IntravariableImperfection:
                                  case's dominant gap length (inverted: low = more imperfect)
             gap_entropy        : Shannon entropy of the gap-length distribution,
                                  normalized by log2 of the number of distinct gap bins
+                                 (null for fewer than min_intervals gaps)
 
         With stratify=True the frame additionally carries **two** independent
         stratifications, because there are two different questions to ask of the same
@@ -815,9 +824,6 @@ class IntravariableImperfection:
         assign_strata() / assign_strata_cross_variable() with externally-fitted thresholds
         when you need that.
 
-        Requires column_statistics() and gap_statistics(); both are run automatically
-        if they have not been.
-
         Results stored in:
             self.results.cm_case_metrics               — one row per (case × variable)
             self.results.cm_pairwise_correlations      — dict keyed by variable name
@@ -827,6 +833,7 @@ class IntravariableImperfection:
         Parameters:
             bin_resolution_seconds (float): Bin width for entropy/adherence computation.
             adherence_tolerance (float): Fractional tolerance for gap adherence rate.
+            min_intervals (int): Minimum number of gaps for entropy and adherence.
             stratify (bool): Also assign both sets of imperfection quadrants.
             save_results (bool): Whether to save CSVs to save_path.
 
@@ -839,16 +846,16 @@ class IntravariableImperfection:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        if self.results.cs_case_level_statistics is None:
-            self.column_statistics(save_results=save_results)
-        if self.results.gs_gaps_observation_runs is None:
-            self.gap_statistics(
-                save_results=save_results,
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-            )
-
-        base = self._build_case_metric_base(bin_resolution_seconds, adherence_tolerance)
+        base = case_module.case_metrics(
+            mask=self.mask,
+            cols=self.cols,
+            id_col=self.id_col,
+            clock_col=self.clock_col,
+            clock_no_col=self.clock_no_col,
+            bin_resolution_seconds=bin_resolution_seconds,
+            adherence_tolerance=adherence_tolerance,
+            min_intervals=min_intervals,
+        )
         metric_cols = [self.id_col, "variable", *self.CASE_METRIC_COLS]
 
         if not stratify:
@@ -875,64 +882,6 @@ class IntravariableImperfection:
 
         return self
 
-    def _build_case_metric_base(
-        self,
-        bin_resolution_seconds: float,
-        adherence_tolerance: float,
-    ) -> pl.DataFrame:
-        """
-        Assemble the canonical metrics, one row per (case, variable).
-
-        This is the single source of the metric values. Both stratifications read from it —
-        the cross-variable one simply pivots it wide — so no metric is ever computed twice.
-
-        Parameters:
-            bin_resolution_seconds (float): Bin width for entropy/adherence computation.
-            adherence_tolerance (float): Fractional tolerance for gap adherence rate.
-
-        Returns:
-            pl.DataFrame: id, variable, and the CASE_METRIC_COLS.
-        """
-        case_stats = self.results.cs_case_level_statistics
-        indicated_long = pl.concat(
-            [
-                case_stats.select(  # ty:ignore[unresolved-attribute]
-                    [
-                        self.id_col,
-                        pl.lit(c).alias("variable"),
-                        pl.col(f"{c}_indicated_pct").alias("indicated_pct"),
-                    ]
-                )
-                for c in self.cols
-            ]
-        )
-
-        gap_metrics = gap_statistics.compute_case_gap_metrics(
-            gaps_df=self.results.gs_gaps_observation_runs,  # ty:ignore[invalid-argument-type]
-            mask_df=self.mask,
-            id_col=self.id_col,
-            clock_col=self.clock_col,
-            bin_resolution_seconds=bin_resolution_seconds,
-            adherence_tolerance=adherence_tolerance,
-        )
-
-        # compute_case_gap_metrics also returns gap_cv / gap_qcod / gap_burstiness_coeff /
-        # gap_onset_cv / max_gap_fraction. Those require 2-4 gaps to be defined and are null
-        # for cases with fewer, which makes them unusable as bisection axes.
-        return indicated_long.join(
-            gap_metrics.select(
-                [
-                    self.id_col,
-                    "variable",
-                    pl.col("gap_missing_centroid").alias("indicated_centroid"),
-                    pl.col("gap_adherence_rate").alias("gap_adh_rate"),
-                    pl.col("gap_normalized_entropy").alias("gap_entropy"),
-                ]
-            ),
-            on=[self.id_col, "variable"],
-            how="left",
-        )
-
     def _stratify_per_variable(
         self,
         base: pl.DataFrame,
@@ -946,7 +895,7 @@ class IntravariableImperfection:
         definition and would drag the medians down if they were included.
 
         Parameters:
-            base (pl.DataFrame): Output of _build_case_metric_base().
+            base (pl.DataFrame): Output of case_metrics().
             metric_cols (list[str]): Identifier and metric columns to carry through.
 
         Returns:
@@ -1001,7 +950,7 @@ class IntravariableImperfection:
         joined back onto the long frame, so it repeats across a case's variable rows.
 
         Parameters:
-            base (pl.DataFrame): Output of _build_case_metric_base().
+            base (pl.DataFrame): Output of case_metrics().
             scores (pl.DataFrame): The long frame from _stratify_per_variable().
 
         Returns:

@@ -60,7 +60,15 @@ total, split into two kinds.
 Intravariable metrics are computed on every row. Intervariable metrics are computed on the
 observation occasions (rows with at least one observed value) unless
 `intervariable_rows="all"`, and irregularity metrics always are, so a case without any occasion
-has intravariable metrics only. See [Gridded data](../../README.md#gridded-data).
+has null intervariable and irregularity metrics. See [Gridded data](../../README.md#gridded-data).
+
+All aspects at once, as one long table `id | aspect | variable | metric | value` with every case
+in every aspect (pure: no plots or files):
+
+```python
+import imperfekt
+cm = imperfekt.case_metrics(df)   # or analyzer.case_metrics(), which uses the analyzer's mask
+```
 
 **Imperfection metrics** — 13 constructed indices describing the *shape of the imperfection*,
 all bounded except `interval_cv`:
