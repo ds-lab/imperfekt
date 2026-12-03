@@ -532,6 +532,7 @@ class IntervariableImperfection:
             standardize=standardize,
             save_path=self._path(new_path_level_name),
             save_results=save_results,
+            renderer=self.renderer,
         )
 
         if self.save_path and save_results:

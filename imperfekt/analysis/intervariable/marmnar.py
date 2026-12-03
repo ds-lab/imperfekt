@@ -2,7 +2,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 import polars as pl
 from scipy.stats import chi2
 from sklearn.linear_model import LogisticRegression
@@ -70,35 +69,43 @@ def compute_severity_indicators(df: pl.DataFrame, cols: list) -> pl.DataFrame:
     return severity_df
 
 
-def _impute(X, id_series, strategy: str):
+def _impute(X: pl.DataFrame, ids: pl.Series, strategy: str) -> pl.DataFrame:
     """
-    Impute predictors.
+    Impute missing predictor values (nulls).
     strategy in {'zero','mean','median','ffill_within_id'}.
+
+    'ffill_within_id' carries the last value forward within each case and falls back to the
+    column mean where a case has no earlier value.
     """
+    X = X.select(pl.all().cast(pl.Float64))
     if strategy == "zero":
-        return X.fillna(0)
+        return X.fill_null(0.0)
     if strategy == "mean":
-        return X.fillna(X.mean(numeric_only=True))
+        return X.with_columns(pl.all().fill_null(pl.all().mean()))
     if strategy == "median":
-        return X.fillna(X.median(numeric_only=True))
+        return X.with_columns(pl.all().fill_null(pl.all().median()))
     if strategy == "ffill_within_id":
-        tmp = X.copy()
-        tmp[id_series.name] = id_series.values
-        tmp = tmp.groupby(id_series.name, sort=False).ffill()
-        # backstop any remaining NaNs (e.g., all-missing within an id)
-        return tmp.fillna(X.mean(numeric_only=True))
+        means = X.mean()
+        filled = X.with_columns(ids.alias("__id__")).select(
+            pl.exclude("__id__").forward_fill().over("__id__")
+        )
+        # backstop any remaining nulls (e.g., all-missing within an id)
+        return filled.with_columns(pl.col(c).fill_null(means[c][0]) for c in X.columns)
     raise ValueError(
         f"impute_strategy must be one of zero|mean|median|ffill_within_id, got {strategy}"
     )
 
 
-def _standardize(X):
+def _standardize(X: pl.DataFrame) -> tuple[pl.DataFrame, dict, dict]:
     """
-    Z-score standardize columns of X. Returns (X_std, means, stds).
+    Z-score standardize columns of X (population SD; a zero SD is replaced by 1).
+    Returns (X_std, means, stds) with means/stds as {column: value}.
     """
-    means = X.mean(numeric_only=True)
-    stds = X.std(ddof=0, numeric_only=True).replace(0, 1.0)
-    Xs = (X - means) / stds
+    means = X.mean().row(0, named=True)
+    stds = {
+        c: (v if v not in (0, 0.0) else 1.0) for c, v in X.std(ddof=0).row(0, named=True).items()
+    }
+    Xs = X.with_columns((pl.col(c) - means[c]) / stds[c] for c in X.columns)
     return Xs, means, stds
 
 
@@ -121,6 +128,7 @@ def temporal_mar_mnar_test(
     standardize: bool = True,
     save_path: str | Path | None = None,
     save_results: bool = False,
+    renderer: str | None = None,
 ) -> pl.DataFrame:
     """
     Time-series aware MAR/MNAR test based on
@@ -135,6 +143,7 @@ def temporal_mar_mnar_test(
          standardize (bool): Whether to standardize predictors before modeling
          save_path (str | Path | None): Directory to save plots. If None, plots are not saved.
          save_results (bool): Whether to save results to disk in save_path. If False, results are only returned as a DataFrame.
+         renderer (str | None): If set, the missingness-vs-lag plots are shown; otherwise they are only saved (if requested) and closed.
     Returns:
        polars.DataFrame: Results of the MAR/MNAR test
     """
@@ -155,14 +164,13 @@ def temporal_mar_mnar_test(
             clock_col=clock_col,
             save_path=save_path,
             save_results=save_results,
+            renderer=renderer,
         )
 
     # Step 2: Add severity indicators
     df_enhanced = compute_severity_indicators(df_with_lags, cols)
 
-    # Step 3: Convert to pandas for sklearn
-    df_pd = df_enhanced.to_pandas()
-
+    ids = df_enhanced[id_col]
     results = []
 
     for c1 in cols:
@@ -171,45 +179,41 @@ def temporal_mar_mnar_test(
             continue
 
         # Imperfection indicator, y is the dependent variable
-        dependent_variable = mask_df[c1].to_pandas()
+        dependent_variable = mask_df[c1].cast(pl.Int64).to_numpy()
 
         # MAR predictors: other columns + severity indicators
         mar_predictors = []
         for c2 in cols:
             if c2 != c1:
                 mar_predictors.append(c2)
-                if f"{c2}_lag1" in df_pd.columns:
+                if f"{c2}_lag1" in df_enhanced.columns:
                     mar_predictors.append(f"{c2}_lag1")
 
         mar_predictors.extend(["abnormal_count", "improving_count"])
         mnar_predictors = mar_predictors.copy()
         own_lag = f"{c1}_lag1"
-        if own_lag in df_pd.columns:
+        if own_lag in df_enhanced.columns:
             mnar_predictors.append(own_lag)
 
         # Get predictors
-        X_mar = df_pd[mar_predictors].copy()
-        X_mnar = df_pd[mnar_predictors].copy()
-
-        # Impute
-        X_mar = _impute(X_mar, df_pd[id_col], impute_strategy)
-        X_mnar = _impute(X_mnar, df_pd[id_col], impute_strategy)
+        X_mar = _impute(df_enhanced.select(mar_predictors), ids, impute_strategy)
+        X_mnar = _impute(df_enhanced.select(mnar_predictors), ids, impute_strategy)
 
         # standardize (store SD of own_lag for back-transform)
         if standardize:
-            means_union = X_mnar.mean(numeric_only=True)
-            stds_union = X_mnar.std(ddof=0, numeric_only=True).replace(0, 1.0)
-
-            # apply to MNAR (full set)
-            X_mnar_std = (X_mnar - means_union) / stds_union
-            # apply to MAR (subset uses aligned stats)
-            X_mar_std = (X_mar - means_union[X_mar.columns]) / stds_union[X_mar.columns]
-
-            # keep stds for back-transform of own_lag
+            # MNAR predictors are a superset of the MAR ones; standardize both with the
+            # MNAR statistics so the shared columns are identical in both models
+            X_mnar_std, means_union, stds_union = _standardize(X_mnar)
+            X_mar_std = X_mar.with_columns(
+                (pl.col(c) - means_union[c]) / stds_union[c] for c in X_mar.columns
+            )
             stds_mnar = stds_union
         else:
             X_mar_std, X_mnar_std = X_mar, X_mnar
             stds_mnar = None
+        mnar_columns = X_mnar_std.columns
+        X_mar_std = X_mar_std.to_numpy()
+        X_mnar_std = X_mnar_std.to_numpy()
 
         if len(dependent_variable) < 2:
             continue
@@ -235,7 +239,7 @@ def temporal_mar_mnar_test(
             p_value = 1 - chi2.cdf(lrt, df=1)
 
             # Extract coefficient for own lag from MNAR model
-            coef_map = dict(zip(X_mnar_std.columns, mnar_model.coef_[0]))
+            coef_map = dict(zip(mnar_columns, mnar_model.coef_[0]))
             coef_std = float(coef_map.get(own_lag, float("nan")))
 
             # Back-transform to raw units if standardized
@@ -302,63 +306,64 @@ def plot_missingness_vs_lag_quantiles(
     q=10,
     save_path: str | Path | None = None,
     save_results: bool = True,
+    renderer: str | None = None,
 ):
-    # convert polars -> pandas if needed
-    if hasattr(df, "to_pandas"):
-        pandas_df = df.sort([id_col, clock_col]).to_pandas()
-    if hasattr(mask_df, "to_pandas"):
-        pandas_mask_df = mask_df.sort([id_col, clock_col]).to_pandas()
+    """
+    Plot P(var missing at t) against quantile bins of var at t-1, with a normal-approximation
+    95% CI per bin. Bins are the global quantiles of the lagged values (duplicate edges
+    dropped, lowest edge included), like pandas.qcut.
 
+    Returns:
+        The matplotlib figure, or None if the lagged values do not span more than one bin edge.
+    """
     lag_col = f"{var}_lag1"
-    if lag_col not in pandas_df.columns:
+    if lag_col not in df.columns:
         raise ValueError(f"{lag_col} not found. Create lag first.")
 
-    # build a working frame
-    work = pd.DataFrame(
-        {
-            id_col: pandas_df[id_col],
-            "lag": pandas_df[lag_col],
-            "missing": pandas_mask_df[var].astype(int),
-        }
-    ).dropna(subset=["lag"])  # only rows with a valid lag
+    lag = df.sort([id_col, clock_col])[lag_col].cast(pl.Float64).to_numpy()
+    missing = mask_df.sort([id_col, clock_col])[var].cast(pl.Float64).to_numpy()
+    valid = ~np.isnan(lag)  # only rows with a valid lag
+    lag, missing = lag[valid], missing[valid]
+    if lag.size == 0:
+        return None
 
-    # global quantile bins
-    work["lag_q"] = pd.qcut(work["lag"], q=q, duplicates="drop")
+    edges = np.unique(np.quantile(lag, np.linspace(0, 1, q + 1)))
+    if edges.size < 2:
+        return None
+    # right-closed bins (e_i, e_{i+1}], the lowest value goes into the first bin
+    bin_idx = np.clip(np.searchsorted(edges, lag, side="left") - 1, 0, edges.size - 2)
+    n = np.bincount(bin_idx, minlength=edges.size - 1)
+    n_missing = np.bincount(bin_idx, weights=missing, minlength=edges.size - 1)
+    observed = n > 0
+    n, n_missing = n[observed], n_missing[observed]
+    bin_center = ((edges[:-1] + edges[1:]) / 2)[observed]
 
-    # overall aggregation
-    overall = (
-        work.groupby("lag_q")
-        .agg(missing_rate=("missing", "mean"), n=("missing", "size"))
-        .reset_index()
-    )
+    missing_rate = n_missing / n
     # approximate 95% CI (normal approx)
     z = 1.96
-    overall["se"] = np.sqrt(overall["missing_rate"] * (1 - overall["missing_rate"]) / overall["n"])
-    overall["ci_low"] = (overall["missing_rate"] - z * overall["se"]).clip(0, 1)
-    overall["ci_high"] = (overall["missing_rate"] + z * overall["se"]).clip(0, 1)
-    # use bin centers for plotting
-    overall["bin_center"] = overall["lag_q"].apply(lambda r: r.mid)
+    se = np.sqrt(missing_rate * (1 - missing_rate) / n)
+    ci_low = np.clip(missing_rate - z * se, 0, 1)
+    ci_high = np.clip(missing_rate + z * se, 0, 1)
 
-    # plot overall
-    fig = plt.figure(figsize=(7, 4))
-    plt.errorbar(
-        overall["bin_center"],
-        overall["missing_rate"],
-        yerr=[
-            overall["missing_rate"] - overall["ci_low"],
-            overall["ci_high"] - overall["missing_rate"],
-        ],
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.errorbar(
+        bin_center,
+        missing_rate,
+        yerr=[missing_rate - ci_low, ci_high - missing_rate],
         fmt="o-",
         capsize=3,
     )
-    plt.xlabel(f"{var} (t-1) — quantile bin centers")
-    plt.ylabel("P(missing at t)")
-    plt.title(f"Missingness vs {var}_lag1 (overall, q={q})")
-    plt.grid(alpha=0.2)
-    plt.tight_layout()
-    plt.show()
+    ax.set_xlabel(f"{var} (t-1) — quantile bin centers")
+    ax.set_ylabel("P(missing at t)")
+    ax.set_title(f"Missingness vs {var}_lag1 (overall, q={q})")
+    ax.grid(alpha=0.2)
+    fig.tight_layout()
     if save_results and save_path is not None:
         fig.savefig(f"{save_path}/missingness_vs_{var}_lag1.png")
+    if renderer:
+        plt.show()
+    plt.close(fig)
+    return fig
 
 
 if __name__ == "__main__":

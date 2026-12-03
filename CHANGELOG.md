@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.3
+
+### Changed
+
+- **`marmnar` no longer uses pandas.** Imputation, standardization and the quantile bins of
+  the missingness-vs-lag plot are polars/numpy; sklearn gets numpy arrays. Results are
+  identical: the design matrices agree to 1e-14, test results with standardization to
+  1e-12. Without standardization (`standardize=False`) results can differ by up to ~1e-3 in
+  the LRT statistic; that is the tolerance of the logistic-regression optimizer on the
+  poorly conditioned unscaled predictors (with a tight tolerance old and new agree to 3e-7).
+  The plot's bin centres now use the exact quantile edges instead of pandas' rounded labels
+  (shift below 0.01 % of the axis range). This also removes the dependency on pandas'
+  categorical-groupby default, which changed in pandas 3.
+
+### Fixed
+
+- `plot_missingness_vs_lag_quantiles` called `plt.show()` unconditionally and never closed
+  its figure, so every MAR/MNAR test popped up one plot per variable even with
+  `renderer=None` and leaked figures. It now shows only with a renderer
+  (`temporal_mar_mnar_test(..., renderer=...)`, passed on by `mar_mnar_test()`), closes the
+  figure and returns it. If all lagged values are equal (a single bin edge) it returns `None`
+  instead of drawing an empty plot.
+- The matplotlib upset plot no longer draws an empty, degenerate grid when the analysed rows
+  contain no imperfect value (e.g. pure block missingness with `rows="occasions"`); it shows
+  a short note instead.
+
 ## 0.7.2
 
 ### Fixed

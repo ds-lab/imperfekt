@@ -228,6 +228,15 @@ def _upset_matplotlib(
     set_sizes = np.array([int(mask_df[c].cast(pl.Int64).sum()) for c in cols])
     n_combos, n_cols = membership.shape
 
+    if n_combos == 0:
+        # Nothing imperfect in the analysed rows (e.g. block missingness removed by
+        # rows="occasions"): show that instead of an empty, degenerate grid.
+        fig, ax = plt.subplots(figsize=(8, 3))
+        ax.axis("off")
+        ax.text(0.5, 0.5, "No imperfect values in the analysed rows", ha="center", va="center")
+        fig.suptitle("Co-Imperfection Upset Plot")
+        return fig
+
     fig, ((ax_empty, ax_bar), (ax_sets, ax_matrix)) = plt.subplots(
         2,
         2,
