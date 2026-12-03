@@ -1193,6 +1193,16 @@ class IntravariableImperfection:
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in autocorrelation analysis: {e}")
+        try:
+            self.case_metrics(
+                bin_resolution_seconds=bin_resolution_seconds,
+                adherence_tolerance=adherence_tolerance,
+                stratify=False,
+                save_results=save_results,
+            )
+        except Exception as e:
+            print(traceback.format_exc())
+            pretty_printing.rich_error(f"Error in case metrics: {e}")
 
         # --- Final consolidated summary ---
         try:

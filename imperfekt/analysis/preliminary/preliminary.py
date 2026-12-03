@@ -241,6 +241,9 @@ class Preliminary:
         `use` can be 'listwise' or 'pairwise'.
         listwise = Drop rows with any null values in the selected columns.
         pairwise = Compute correlation for each pair of columns. More rows can be included this way.
+        Both variants are Spearman rank correlations; they differ only in which rows with
+        missing values are dropped (listwise: rows missing in any column; pairwise: rows
+        missing in either column of the pair).
 
         Parameters:
             use (str): Method for correlation ('listwise' or 'pairwise').
@@ -290,7 +293,10 @@ class Preliminary:
         if use == "listwise":
             # Drop rows where null values are present in any of the selected columns
             filtered_df = filtered_df.drop_nulls()
-            self.results.correlation = filtered_df.select(numeric_cols).corr()
+            # Pearson on average ranks is Spearman
+            self.results.correlation = filtered_df.select(
+                pl.col(c).rank("average") for c in numeric_cols
+            ).corr()
         elif use == "pairwise":
             # Pairwise correlation
             corr_data = []

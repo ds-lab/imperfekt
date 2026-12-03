@@ -11,6 +11,8 @@ from imperfekt import datasets
 from imperfekt.analysis.imperfekt import Imperfekt
 from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
 from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
+from imperfekt.analysis.irregularity.irregularity import Irregularity
+from imperfekt.analysis.preliminary.preliminary import Preliminary
 from imperfekt.features.core import FeatureGenerator
 
 __version__ = "0.7.3"
@@ -18,6 +20,8 @@ __all__ = [
     "Imperfekt",
     "IntravariableImperfection",
     "IntervariableImperfection",
+    "Irregularity",
+    "Preliminary",
     "FeatureGenerator",
     "datasets",
     "__version__",

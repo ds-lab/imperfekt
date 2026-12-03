@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The autocorrelation of the imperfection indicator now centres within each case.**
+  `acf()` used the mean of the whole cohort, so cases that are missing at different overall
+  rates produced a spurious autocorrelation (cases with 90 % and 5 % missingness and no
+  temporal dependence gave about 0.69). The estimator is now d = x - mean_case(x),
+  gamma_k = sum(d_t * d_{t-k}) / n_pairs_k, gamma_0 = sum(d^2) / N, rho_k = gamma_k / gamma_0,
+  where only pairs with both values present count. If every case is constant on its own the
+  result is NaN for all lags with a warning instead of an error (a constant total series still
+  raises). Autocorrelation numbers in Preliminary, Intravariable and Irregularity change
+  compared with 0.7.3.
+- **`Preliminary.correlation(use="listwise")` now computes Spearman, as documented.** It
+  computed Pearson on the raw values, while `use="pairwise"` was already Spearman. Listwise
+  correlations change compared with 0.7.3, also in `cheap_mode`, which uses the listwise
+  default.
+- **Grouped and event-based analysis with `imperfection="plausibility"` no longer refit the
+  plausibility bounds per subset.** The IQR/MAD fences were recomputed for every group, so
+  the same value could be plausible in one group and implausible in the cohort. The mask is
+  now fitted once on the whole cohort and sliced for each group and for the event and
+  non-event subsets. Plausibility results of group and event analyses change compared with
+  0.7.3. `Imperfekt` takes a new optional `mask` parameter for this (internal use).
+
+### Changed
+
+- **Requires `polars>=2.0.0`** (was `>=0.20.0`). Under Polars 1.42–1.44, `concat(how="horizontal")`
+  raised a DeprecationWarning; since 2.0 it requires equal heights by default, which is what
+  imperfekt relies on.
+- `Imperfekt.run()` now delivers `case_metrics` for all four aspects: `IntravariableImperfection.run()`
+  and `IntervariableImperfection.run()` call it (they did not before), so
+  `results.cm_case_metrics` is filled everywhere.
+- `Irregularity.run()` computes `case_metrics` without irregularity strata (`stratify=False`),
+  consistent with the other aspects; the strata columns are no longer in
+  `cm_case_metrics`/the irregularity summary after `run()`. Call `case_metrics(stratify=True)`
+  to get them.
+
+### Added
+
+- `Preliminary` and `Irregularity` are exported from the top-level package.
+
 ## 0.7.3
 
 ### Changed

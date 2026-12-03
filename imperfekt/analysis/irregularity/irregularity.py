@@ -944,7 +944,7 @@ class Irregularity:
                 bin_resolution_seconds=bin_resolution_seconds,
                 adherence_tolerance=adherence_tolerance,
                 min_intervals=min_intervals,
-                stratify=True,
+                stratify=False,
                 save_results=save_results,
             )
         except Exception as e:

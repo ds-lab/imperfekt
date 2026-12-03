@@ -1010,6 +1010,11 @@ class IntervariableImperfection:
             print(traceback.format_exc())
             print(f"🚩Error in asymmetric lagged cross-correlation analysis: {e}")
         try:
+            self.case_metrics(stratify=False, save_results=save_results)
+        except Exception as e:
+            print(traceback.format_exc())
+            print(f"🚩Error in case metrics: {e}")
+        try:
             self._build_summary(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())

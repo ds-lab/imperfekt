@@ -4,6 +4,8 @@ import numpy as np
 import polars as pl
 from statsmodels.tsa.seasonal import STL
 
+from imperfekt.analysis.utils import pretty_printing
+
 
 def acf(
     mask_df: pl.DataFrame,
@@ -21,6 +23,15 @@ def acf(
     Compute lagged autocorrelation estimate of the imperfection indicator for a variable.
     Only uses positive lags (lag>0), because autocorrelation is symmetric.
     Ressource: https://en.wikipedia.org/wiki/Autocorrelation#:~:text=an%20estimate%20of%20the%20autocorrelation%20coefficient%20may%20be%20obtained%20as
+
+    The panel autocorrelation centres within each case: d = x - mean_case(x), where the case
+    mean runs over the case's non-null values. gamma_k = sum(d_t * d_{t-k}) / n_pairs_k over
+    within-case pairs where both values exist, gamma_0 = sum(d^2) / N_valid, and
+    rho_k = gamma_k / gamma_0. Centring within cases keeps differences between cases (for
+    example cases that are missing more often overall) from appearing as autocorrelation.
+    If the total variance is 0 a ValueError is raised; if every case is constant on its own
+    (within-case variance 0) the result is NaN for all lags, with a warning.
+
     Example:
     If col is imperfect at time t, the autocorrelation at lag 1 will be positive if col is likely to also be imperfect at time t+1.
 
@@ -38,62 +49,69 @@ def acf(
     Returns:
         autocorrs (pl.DataFrame): DataFrame with columns 'lag' and 'autocorr' containing the autocorrelation values for each lag.
     """
-    # Create a lazy frame with the imperfection indicator, sorted correctly.
+    # Sort so that the within-case shifts follow time order.
     mask_df = mask_df.sort([id_col, clock_no_col])
-
-    # Get the overall mean and var of m
-    stats = mask_df.select([pl.mean(col).alias("mean"), pl.var(col).alias("var")])
-    mean_m = stats["mean"][0]
-    var_m = stats["var"][0]
-
-    if var_m == 0:
-        raise ValueError("Constant series. Autocorrelation is undefined.")
 
     if max_lag < 1:
         raise ValueError("max_lag must be at least 1.")
     elif max_lag > mask_df.height:
         max_lag = mask_df.height - 1
 
-    # For each lag, shift within the group and mask boundaries
+    var_m = mask_df.select(pl.var(col)).item()
+    if var_m == 0:
+        raise ValueError("Constant series. Autocorrelation is undefined.")
+
+    # Centre within each case (mean over the case's non-null values; nulls stay null).
+    d_col = "_acf_d"
+    centred = mask_df.select(
+        pl.col(id_col),
+        (pl.col(col).cast(pl.Float64) - pl.col(col).cast(pl.Float64).mean().over(id_col)).alias(
+            d_col
+        ),
+    )
+    n_valid = centred.select(pl.col(d_col).is_not_null().sum()).item()
+    gamma0 = centred.select((pl.col(d_col) ** 2).sum()).item() / n_valid if n_valid else 0.0
+
     lags = np.arange(1, max_lag + 1)
-    acfs = []
-    for lag in lags:
-        shifted = mask_df.with_columns(
-            pl.col(col)
-            .shift(lag)
-            .over(id_col)  # shift within each group
-            .alias("m_lag")
+    acfs: list[float] = []
+    if not gamma0 or not np.isfinite(gamma0) or gamma0 <= 1e-12 * max(var_m or 0.0, 1e-300):
+        pretty_printing.rich_warning(
+            f"Every case is constant for '{col}' (no variation within cases). "
+            "Autocorrelation within cases is undefined; returning NaN."
         )
-
-        # Drop rows where m_lag is null and compute the numerator
-        numer = (
-            shifted.drop_nulls("m_lag")
-            .select((pl.col(col) - mean_m) * (pl.col("m_lag") - mean_m))
-            .sum()
-        ).row(0)[0]
-
-        # Calculate the denominator (var_m * (T-k), where T-k is the number of valid lag-k pairs)
-        n_pairs = (shifted.filter(pl.col("m_lag").is_not_null()).select(pl.len())).row(0)[0]
-
-        if n_pairs == 0:
-            break
-
-        denom = var_m * n_pairs
-        acfs.append(numer / denom)
+        acfs = [float("nan")] * len(lags)
+    else:
+        for lag in lags:
+            # Shift within each case; only pairs where both values exist contribute.
+            pairs = centred.with_columns(
+                pl.col(d_col).shift(int(lag)).over(id_col).alias("_acf_d_lag")
+            ).drop_nulls([d_col, "_acf_d_lag"])
+            n_pairs = pairs.height
+            if n_pairs == 0:
+                break
+            numer = pairs.select((pl.col(d_col) * pl.col("_acf_d_lag")).sum()).item()
+            acfs.append(numer / n_pairs / gamma0)
 
     # Cut lags to fit the length of acfs
     lags = lags[: len(acfs)]
-    acf_df = pl.DataFrame({"lag": lags, "autocorr": acfs})
+    acf_df = pl.DataFrame(
+        {"lag": lags, "autocorr": acfs}, schema={"lag": pl.Int64, "autocorr": pl.Float64}
+    )
 
     if seasonal_trend_decomposition:
-        print(acfs)
-        stl = STL(acf_df["autocorr"].to_numpy(), period=stl_period, robust=True)
-        res = stl.fit()
-        fig = res.plot()
+        values = acf_df["autocorr"].to_numpy()
+        if not np.all(np.isfinite(values)):
+            pretty_printing.rich_warning(
+                "Skipping STL decomposition: autocorrelation contains NaN values."
+            )
+        else:
+            stl = STL(values, period=stl_period, robust=True)
+            res = stl.fit()
+            fig = res.plot()
 
-        if save_path and save_results:
-            fig.savefig(Path(save_path) / "stl_plot.png")
-            print(f"STL plot saved to {Path(save_path) / 'stl_plot.png'}")
+            if save_path and save_results:
+                fig.savefig(Path(save_path) / "stl_plot.png")
+                print(f"STL plot saved to {Path(save_path) / 'stl_plot.png'}")
 
     if save_results and save_path:
         acf_df.write_csv(Path(save_path) / str(addition_to_save_path or "autocorrelation.csv"))

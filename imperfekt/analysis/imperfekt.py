@@ -41,6 +41,7 @@ class Imperfekt:
         plausibility_missing_as: str = "ignore",
         plausibility_reference_ranges: dict[str, tuple[int | float, int | float]] | None = None,
         intervariable_rows: str = "occasions",
+        mask: pl.DataFrame | None = None,
     ):
         """
         Initializes the Imperfekt analysis and its four aspect modules.
@@ -73,6 +74,12 @@ class Imperfekt:
                 (default) keeps only rows with at least one observed value, for a grid that
                 is a resampling artefact; ``"all"`` keeps every row, for a grid that is the
                 real measurement schedule. See IntervariableImperfection.__init__.
+            mask (pl.DataFrame | None): Precomputed imperfection mask, used only when
+                ``imperfection="plausibility"``; the plausibility bounds are then not fitted
+                again. Internal, for group/event analysis: the bounds come from the whole
+                cohort. Must be row-aligned with ``df`` (same rows, identified by
+                ``id_col`` and ``clock_col``) and contain the columns ``cols``; otherwise a
+                ValueError is raised.
         """
         if not renderer and not save_path:
             pretty_printing.rich_warning(
@@ -108,6 +115,18 @@ class Imperfekt:
 
         if imperfection == "missingness":
             self.mask = self.missingness_mask
+        elif imperfection == "plausibility" and mask is not None:
+            if mask.height != self.df.height:
+                raise ValueError(
+                    f"mask has {mask.height} rows but df has {self.df.height}; "
+                    "the mask must be row-aligned with df."
+                )
+            missing_cols = [
+                c for c in [self.id_col, self.clock_col, *self.cols] if c not in mask.columns
+            ]
+            if missing_cols:
+                raise ValueError(f"mask is missing required columns: {missing_cols}")
+            self.mask = mask.sort([self.id_col, self.clock_col])
         elif imperfection == "plausibility":
             self.mask = masking.create_plausibility_mask(
                 df=self.df,
@@ -219,6 +238,8 @@ class Imperfekt:
         Runs the preliminary analysis, intravariable analysis, and intervariable analysis.
         To run each analysis individually and define parameters, call their respective run methods, e.g.: <imperfect_object>.preliminary.run(save_results=True,lags=10,use='pairwise').
         Access results using <imperfect_object>.preliminary.results, <imperfect_object>.intravariable.results, and <imperfect_object>.intervariable.results.
+        ``case_metrics`` is computed for all four aspects (preliminary, irregularity,
+        intravariable, intervariable) and available as ``results.cm_case_metrics``.
 
         Parameters:
             save_results (bool): If True, saves the results of the analysis.
@@ -367,6 +388,9 @@ class Imperfekt:
                 plausibility_missing_as=self.plausibility_missing_as,
                 plausibility_reference_ranges=self.plausibility_reference_ranges,
                 intervariable_rows=self.intervariable_rows,
+                mask=self.mask.filter(pl.col(self.id_col).is_in(group_df[self.id_col].unique()))
+                if self.imperfection == "plausibility"
+                else None,
             )
 
             if analysis_mode == "full":
@@ -487,8 +511,10 @@ class Imperfekt:
         groups the Hodges-Lehmann median difference gives the direction in the metric's
         own units.
 
-        Benjamini-Hochberg FDR correction is applied once across the whole family of
-        tests, all aspects, all variables, all metrics.
+        Benjamini-Hochberg FDR correction is applied per family of tests: the
+        imperfection metrics (intravariable, intervariable, irregularity) and the metrics of
+        the observed values (preliminary) are corrected separately (see ``_fdr_by_family``),
+        across all variables and metrics within each family.
         For more than two groups, pairwise DSCF post-hoc tests run only for metrics whose omnibus survives the correction.
 
         Results stored in:
@@ -974,7 +1000,7 @@ class Imperfekt:
             include_observed_values, variables, save_results
         )
         axes = list(meta)
-        
+
         # Schema of the cross-aspect correlation table, used to build a typed empty result.
         _CROSS_ASPECT_SCHEMA = {
             "axis_1": pl.Utf8,
@@ -1082,8 +1108,7 @@ class Imperfekt:
         undefined = table.height - defined.height
         pretty_printing.rich_info(
             f"Cross-aspect correlation: {defined.height} metric pair(s) with a defined "
-            "Spearman correlation"
-            + (f", {undefined} undefined." if undefined else ".")
+            "Spearman correlation" + (f", {undefined} undefined." if undefined else ".")
         )
         if defined.height == 0:
             return
@@ -1184,13 +1209,28 @@ class Imperfekt:
         event_df = joined_df.filter(pl.col("event_mask")).drop("event_mask")
         non_event_df = joined_df.filter(~pl.col("event_mask")).drop("event_mask")
 
+        # Slice the cohort plausibility mask the same way as df (bounds are fitted once)
+        event_masks: list[pl.DataFrame | None] = [None, None]
+        if self.imperfection == "plausibility":
+            joined_mask = self.mask.join(
+                events_mask.select([self.id_col, self.clock_col, "event_mask"]),
+                on=[self.id_col, self.clock_col],
+                how="inner",
+            ).with_columns(pl.col("event_mask").fill_null(False))
+            event_masks = [
+                joined_mask.filter(pl.col("event_mask")).drop("event_mask"),
+                joined_mask.filter(~pl.col("event_mask")).drop("event_mask"),
+            ]
+
         if self.save_path:
             event_save_path = self.save_path / "events"
             event_save_path.mkdir(parents=True, exist_ok=True)
         else:
             event_save_path = None
 
-        for df, label in zip([event_df, non_event_df], ["event", "non_event"]):
+        for df, label, child_mask in zip(
+            [event_df, non_event_df], ["event", "non_event"], event_masks
+        ):
             self.event_results[label] = Imperfekt(
                 df=df,
                 id_col=self.id_col,
@@ -1208,6 +1248,7 @@ class Imperfekt:
                 plausibility_missing_as=self.plausibility_missing_as,
                 plausibility_reference_ranges=self.plausibility_reference_ranges,
                 intervariable_rows=self.intervariable_rows,
+                mask=child_mask,
             )
 
             # Perform a speced-down run that only runs analysis that don't depend on ordered continuous data (for example gap statistics breaks by the split)
