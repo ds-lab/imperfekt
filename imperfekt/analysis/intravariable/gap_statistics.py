@@ -239,7 +239,7 @@ def gap_returns(
         + [f"{bins[-1]} - inf"]
     )
     spans = spans.with_columns(
-        pl.col("time_length").cut(breaks=bins, labels=labels).alias("gap_bin")
+        pl.col("time_length").bin_intervals(bins, labels=labels, right_closed=True).alias("gap_bin")
     )
 
     spans = spans.filter(pl.col("gap_bin").is_not_null(), pl.col("return_value").is_not_null())

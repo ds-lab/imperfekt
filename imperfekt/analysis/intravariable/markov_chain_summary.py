@@ -61,39 +61,34 @@ def markov_chain_summary(
         .filter(pl.col("next_state").is_not_null())
     )
 
-    counts_df = (
-        transitions_df.group_by("current_state", "next_state")
-        .agg(pl.len().alias("n"))
-        .pivot(values="n", index="current_state", on="next_state")
-        .fill_null(0)
-        .sort("current_state")
-    )
+    # Always build the 2x2 count matrix over the states {0, 1}; states that never occur
+    # (e.g. a column that is never missing) stay 0.
+    transition_counts = np.zeros((2, 2), dtype=int)
+    for cur, nxt, n in (
+        transitions_df.group_by("current_state", "next_state").agg(pl.len().alias("n")).iter_rows()
+    ):
+        transition_counts[int(cur), int(nxt)] = n
 
-    # Ensure columns 0 and 1 exist
-    for c in [0, 1]:
-        if str(c) not in counts_df.columns:
-            counts_df = counts_df.with_columns(pl.lit(0).alias(str(c)))
-    counts_df = counts_df.select(["0", "1"])
-
-    transition_counts = counts_df.to_numpy().astype(int)  # shape (2,2)
-
-    # Normalize rows -> transition probabilities
+    # Normalize rows -> transition probabilities. A state without outgoing transitions has no
+    # defined probabilities (NaN, not 0).
     row_sums = transition_counts.sum(axis=1, keepdims=True)
     with np.errstate(divide="ignore", invalid="ignore"):
-        probs = transition_counts / row_sums
-    transition_matrix = np.nan_to_num(probs)
+        transition_matrix = np.where(row_sums > 0, transition_counts / row_sums, np.nan)
 
-    # Calculate steady-state distribution
-    try:
-        eigvals, eigvecs = np.linalg.eig(transition_matrix.T)
-        idx = np.isclose(eigvals, 1)
-        if not idx.any():
-            steady_state = np.full(2, np.nan)
-        else:
-            v = np.real(eigvecs[:, idx][:, 0])
-            steady_state = v / v.sum()
-    except np.linalg.LinAlgError:
+    # Calculate steady-state distribution (undefined if any row is undefined)
+    if np.isnan(transition_matrix).any():
         steady_state = np.full(2, np.nan)
+    else:
+        try:
+            eigvals, eigvecs = np.linalg.eig(transition_matrix.T)
+            idx = np.isclose(eigvals, 1)
+            if not idx.any():
+                steady_state = np.full(2, np.nan)
+            else:
+                v = np.real(eigvecs[:, idx][:, 0])
+                steady_state = v / v.sum()
+        except np.linalg.LinAlgError:
+            steady_state = np.full(2, np.nan)
 
     # Ensure the save_path directory exists
     if save_path and save_results:

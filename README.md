@@ -68,7 +68,7 @@ analyzer.run()  # cheap_mode=True for a faster, reduced set of analyses
 
 # Compare imperfection between groups/labels, or around events
 analyzer.run_grouped_analysis(annotation_col="age")
-analyzer.run_event_based_analysis(events_df=events_df, window_size=300)
+analyzer.run_event_based_analysis(events_df=events_df, window_size=300)  # 300 s = 5 min; or window_size=timedelta(minutes=5)
 
 # Or generate imperfection-aware features for ML
 fg = FeatureGenerator(df=df, id_col="id", clock_col="clock", variable_cols=["var1", "var2"])

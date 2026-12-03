@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -388,7 +389,9 @@ class Imperfekt:
                 plausibility_missing_as=self.plausibility_missing_as,
                 plausibility_reference_ranges=self.plausibility_reference_ranges,
                 intervariable_rows=self.intervariable_rows,
-                mask=self.mask.filter(pl.col(self.id_col).is_in(group_df[self.id_col].unique()))
+                mask=self.mask.filter(
+                    pl.col(self.id_col).is_in(group_df[self.id_col].unique().implode())
+                )
                 if self.imperfection == "plausibility"
                 else None,
             )
@@ -1141,7 +1144,7 @@ class Imperfekt:
         events_df: pl.DataFrame,
         event_name_col: str | None = None,
         included_event_names: list | None = None,
-        window_size: int = 0,
+        window_size: timedelta | int | float = 0,
         window_location: str = "both",  # 'both', 'before', 'after'
         remove_ids_without_events: bool = True,
         save_results: bool = True,
@@ -1162,7 +1165,10 @@ class Imperfekt:
             events_df (pl.DataFrame): A DataFrame containing event data with at least the ID and clock columns.
             event_name_col (str): The column name in events_df that contains event names.
             included_event_names (list): A list of event names to include in the analysis. Requires event_name_col to be set.
-            window_size (int): The size of the time window to consider for each event.
+            window_size (timedelta | int | float): The size of the time window around each event.
+                A ``timedelta`` is used as is; an ``int`` or ``float`` means seconds (for a Datetime
+                clock). For a numeric clock the number is in clock units. 0 (default) marks only the
+                closest row to each event. Negative values raise a ValueError.
             window_location (str): The location of the time window relative to the event ('both', 'before', 'after').
             remove_ids_without_events (bool): Whether to remove IDs that do not have any associated events.
             save_results (bool): Whether to save the results of the analysis.

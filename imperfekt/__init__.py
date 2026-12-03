@@ -15,7 +15,7 @@ from imperfekt.analysis.irregularity.irregularity import Irregularity
 from imperfekt.analysis.preliminary.preliminary import Preliminary
 from imperfekt.features.core import FeatureGenerator
 
-__version__ = "0.7.3"
+__version__ = "0.8.0"
 __all__ = [
     "Imperfekt",
     "IntravariableImperfection",

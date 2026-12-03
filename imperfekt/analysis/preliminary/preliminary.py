@@ -222,7 +222,9 @@ class Preliminary:
                 "Column": list(results.keys()),
                 "W": [res.statistic for res in results.values()],
                 "p-value": [res.pvalue for res in results.values()],
-                f"Significance_{self.alpha}": [res.pvalue < self.alpha for res in results.values()],
+                f"Significance_{self.alpha}": [
+                    bool(res.pvalue < self.alpha) for res in results.values()
+                ],
             }
         )
         self.results.shapiro_wilk = shapiro_results

@@ -126,7 +126,7 @@ def little_mcar(
         "test_statistic": test_statistic,
         "degrees_of_freedom": degrees_of_freedom,
         "p_value": p_value,
-        "significant": p_value < alpha,
+        "significant": bool(p_value < alpha),
         "phi": phi,
         "cramers_v": cramers_v,
         "complete_cases": complete_cases.shape[0],

@@ -188,7 +188,7 @@ def mwu_two_subgroups(
     results = {
         "u_stat": u_stat,
         "p_val": p_val,
-        "significance": p_val < alpha,
+        "significance": bool(p_val < alpha),
         "effect_size": r["effect_size"],
         "confidence_level": r["confidence_level"],
         "ci_lower": r["ci_lower"],

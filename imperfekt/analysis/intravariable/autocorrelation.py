@@ -29,8 +29,9 @@ def acf(
     within-case pairs where both values exist, gamma_0 = sum(d^2) / N_valid, and
     rho_k = gamma_k / gamma_0. Centring within cases keeps differences between cases (for
     example cases that are missing more often overall) from appearing as autocorrelation.
-    If the total variance is 0 a ValueError is raised; if every case is constant on its own
-    (within-case variance 0) the result is NaN for all lags, with a warning.
+    If the total variance is 0 (constant column) or every case is constant on its own
+    (within-case variance 0), the autocorrelation is undefined and the result is NaN for all
+    lags, with a message instead of an error.
 
     Example:
     If col is imperfect at time t, the autocorrelation at lag 1 will be positive if col is likely to also be imperfect at time t+1.
@@ -58,8 +59,18 @@ def acf(
         max_lag = mask_df.height - 1
 
     var_m = mask_df.select(pl.var(col)).item()
-    if var_m == 0:
-        raise ValueError("Constant series. Autocorrelation is undefined.")
+    if var_m is None or var_m == 0:
+        pretty_printing.rich_info(
+            f"Column '{col}' is constant, autocorrelation is not defined; returning NaN."
+        )
+        lags = np.arange(1, max_lag + 1)
+        acf_df = pl.DataFrame(
+            {"lag": lags, "autocorr": [float("nan")] * len(lags)},
+            schema={"lag": pl.Int64, "autocorr": pl.Float64},
+        )
+        if save_results and save_path:
+            acf_df.write_csv(Path(save_path) / str(addition_to_save_path or "autocorrelation.csv"))
+        return acf_df
 
     # Centre within each case (mean over the case's non-null values; nulls stay null).
     d_col = "_acf_d"

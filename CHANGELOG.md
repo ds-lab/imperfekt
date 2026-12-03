@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 ### Fixed
 
@@ -23,8 +23,30 @@
   now fitted once on the whole cohort and sliced for each group and for the event and
   non-event subsets. Plausibility results of group and event analyses change compared with
   0.7.3. `Imperfekt` takes a new optional `mask` parameter for this (internal use).
+- **Breaking: unit of the event window.** `window_size` in `create_event_mask` and
+  `Imperfekt.run_event_based_analysis` now takes a `timedelta` (used as is) or an `int`/`float`
+  meaning seconds (for a Datetime clock; for a numeric clock the number stays in clock units).
+  Before, a number was compared with a Duration and meant microseconds, so `window_size=300`
+  marked only the closest row. A negative window raises `ValueError`.
+- **The symmetric lagged cross-correlation of the imperfection indicators now centres within
+  each case**, like the autocorrelation: dx = x - mean_case(x), dy = y - mean_case(y),
+  gamma_xy(k) = sum(dx_t * dy_{t-k}) / n_pairs_k, rho = gamma_xy(k) / sqrt(gamma_xx(0) *
+  gamma_yy(0)). Cases with different overall missingness no longer produce a spurious
+  cross-correlation; cross-correlation numbers change compared with 0.7.3. The asymmetric
+  lagged correlation is unchanged.
+- **Constant columns no longer abort the analysis.** `acf()` and `lagged_cross_correlation()`
+  return NaN for all lags (with a message) when a series is constant, instead of raising
+  `ValueError`, which made `autocorrelation()` skip every column after it.
+- **`markov_chain_summary` no longer fails for a column with only one observed state** (for
+  example never missing; `IndexError` in the summary). The count matrix is always 2x2; a
+  state without outgoing transitions gives NaN in `transition_matrix` (not 0) and the steady
+  state is NaN.
 
 ### Changed
+
+- Fixed polars 2.0 deprecations: `is_in` with a Series now uses `implode()`, `cut` in
+  `gap_returns` is replaced by `bin_intervals(..., right_closed=True)` (same right-closed
+  bins), and numpy booleans are converted to `bool` before they enter polars constructors.
 
 - **Requires `polars>=2.0.0`** (was `>=0.20.0`). Under Polars 1.42–1.44, `concat(how="horizontal")`
   raised a DeprecationWarning; since 2.0 it requires equal heights by default, which is what

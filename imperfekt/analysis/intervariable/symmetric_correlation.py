@@ -9,6 +9,8 @@ import scipy.cluster.hierarchy as sch
 from scipy.spatial.distance import squareform
 from scipy.stats import chi2_contingency
 
+from imperfekt.analysis.utils import pretty_printing
+
 ############################################################
 #               CO-IMPERFECTION STATISTICS                  #
 ############################################################
@@ -227,6 +229,15 @@ def lagged_cross_correlation(
     that col_x leads col_y, and positive lags indicate that col_y leads col_x.
     Order of col_x and col_y does not matter; however the order of the cross-correlation values will be flipped.
 
+    The cross-correlation centres within each case: dx = x - mean_case(x) and
+    dy = y - mean_case(y), where the case means run over the case's non-null values.
+    gamma_xy(k) = sum(dx_t * dy_{t-k}) / n_pairs_k over within-case pairs (y shifted inside the
+    case) where both values exist, gamma_xx(0) = sum(dx^2) / N_valid (same for y), and
+    rho_xy(k) = gamma_xy(k) / sqrt(gamma_xx(0) * gamma_yy(0)). Centring within cases keeps
+    differences between cases (for example cases that are missing more often overall, for both
+    variables) from appearing as cross-correlation. If either series is constant overall or
+    within every case, the result is NaN for all lags (with a message), not an error.
+
     Example:
     If col_x leads col_y by 2 time points, the cross-correlation at lag -2 will be positive.
     Meaning that if col_x is missing, col_y is likely to be missing 2 time points later.
@@ -251,36 +262,69 @@ def lagged_cross_correlation(
         max_lag = mask_df.height - 1
 
     lags = np.arange(-max_lag, max_lag + 1)
+    nan_result = pl.DataFrame(
+        {"lag": lags, "crosscorr": [float("nan")] * len(lags)},
+        schema={"lag": pl.Int64, "crosscorr": pl.Float64},
+    )
 
-    # Create imperfection indicators once
     mask_df = mask_df.sort([id_col, clock_no_col])
 
-    # Check for constant series (zero variance)
-    stats = mask_df.select(
-        pl.var(col_x).alias("var_x"),
-        pl.var(col_y).alias("var_y"),
-    )
-
-    if stats["var_x"][0] == 0 or stats["var_y"][0] == 0:
-        raise ValueError(
-            "One or both series are constant (all indicated or no indicated values). Cross-correlation is undefined."
+    # Total variance 0: a series that is always or never indicated has no correlation.
+    var_x, var_y = mask_df.select(pl.var(col_x), pl.var(col_y)).row(0)
+    if not var_x or not var_y:
+        constant = [c for c, v in ((col_x, var_x), (col_y, var_y)) if not v]
+        pretty_printing.rich_info(
+            f"Column(s) {', '.join(constant)} constant, cross-correlation is not defined; "
+            "returning NaN."
         )
+        return nan_result
 
-    # Calculate all correlations in a single expression
-    # This is much more efficient than a Python loop
-    corr_results = mask_df.select(
+    # Centre within each case (mean over the case's non-null values; nulls stay null).
+    dx, dy = "_ccf_dx", "_ccf_dy"
+    centred = mask_df.select(
+        pl.col(id_col),
+        (pl.col(col_x).cast(pl.Float64) - pl.col(col_x).cast(pl.Float64).mean().over(id_col)).alias(
+            dx
+        ),
+        (pl.col(col_y).cast(pl.Float64) - pl.col(col_y).cast(pl.Float64).mean().over(id_col)).alias(
+            dy
+        ),
+    )
+    n_x = centred.select(pl.col(dx).is_not_null().sum()).item()
+    n_y = centred.select(pl.col(dy).is_not_null().sum()).item()
+    gamma0_x = centred.select((pl.col(dx) ** 2).sum()).item() / n_x if n_x else 0.0
+    gamma0_y = centred.select((pl.col(dy) ** 2).sum()).item() / n_y if n_y else 0.0
+    # Tolerance relative to the total variance guards against float noise in constant cases.
+    tol_x = 1e-12 * max(var_x, 1e-300)
+    tol_y = 1e-12 * max(var_y, 1e-300)
+    if gamma0_x <= tol_x or gamma0_y <= tol_y:
+        pretty_printing.rich_warning(
+            f"Every case is constant for '{col_x}' or '{col_y}' (no variation within cases). "
+            "Within-case cross-correlation is undefined; returning NaN."
+        )
+        return nan_result
+    denom = float(np.sqrt(gamma0_x * gamma0_y))
+
+    # gamma_xy(k) = sum(dx_t * dy_{t-k}) / n_pairs_k over within-case pairs where both exist.
+    stats = centred.select(
         [
-            pl.corr(col_x, pl.col(col_y).shift(lag).over(id_col)).alias(f"corr_lag_{lag}")
+            pl.col(dx).mul(pl.col(dy).shift(int(lag)).over(id_col)).sum().alias(f"num_{lag}")
             for lag in lags
         ]
+        + [
+            (pl.col(dx).is_not_null() & pl.col(dy).shift(int(lag)).over(id_col).is_not_null())
+            .sum()
+            .alias(f"n_{lag}")
+            for lag in lags
+        ]
+    ).row(0)
+    nums, ns = stats[: len(lags)], stats[len(lags) :]
+    crosscorrs = [(num / n / denom) if n else float("nan") for num, n in zip(nums, ns)]
+
+    return pl.DataFrame(
+        {"lag": lags, "crosscorr": crosscorrs},
+        schema={"lag": pl.Int64, "crosscorr": pl.Float64},
     )
-
-    # Extract results into a numpy array
-    crosscorrs = corr_results.row(0)
-
-    ccfs = pl.DataFrame({"lag": lags, "crosscorr": crosscorrs})
-
-    return ccfs
 
 
 ############################################################

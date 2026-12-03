@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import polars as pl
 
 
@@ -27,7 +29,7 @@ def create_event_mask(
     events_df: pl.DataFrame,
     id_col: str = "id",
     clock_col: str = "clock",
-    window_size: int = 0,
+    window_size: timedelta | int | float = 0,
     window_location: str = "both",
     remove_ids_without_events: bool = True,
 ) -> tuple:
@@ -39,7 +41,11 @@ def create_event_mask(
         events_df (pl.DataFrame): DataFrame containing event timestamps.
         id_col (str): Column name for unique identifiers in both DataFrames. Default: "id"
         clock_col (str): Column name for timestamps in both DataFrames. Default: "clock"
-        window_size (int): Size of the window around each event timestamp. Default: 0 -> Finds closest time match.
+        window_size (timedelta | int | float): Size of the window around each event timestamp.
+            A ``timedelta`` is used as is; an ``int`` or ``float`` means seconds when the clock
+            column is a Datetime. If the clock column is numeric, the number is interpreted in
+            units of the clock. Default: 0 -> Finds closest time match. Negative values raise
+            a ValueError.
         window_location (str): Location of the window relative to the event ('both', 'before', 'after'). Only considered if window_size > 0. Default: "both"
         remove_ids_without_events (bool): If True, removes IDs without events from the mask. Default: True
 
@@ -47,6 +53,22 @@ def create_event_mask(
         pl.DataFrame: A mask DataFrame with the same shape as df, where True indicates
                       rows within the specified window around any event timestamp.
     """
+    clock_is_datetime = df.schema[clock_col].is_temporal()
+    window = window_size
+    if isinstance(window, timedelta):
+        if not clock_is_datetime:
+            raise ValueError("A timedelta window requires a Datetime clock column.")
+        zero = timedelta(0)
+    else:
+        if clock_is_datetime:
+            window = timedelta(seconds=window)
+            zero = timedelta(0)
+        else:
+            zero = 0
+    if window < zero:
+        raise ValueError("window_size must not be negative.")
+    has_window = window > zero
+
     df = df.sort(by=[id_col, clock_col]).with_row_index("unique_id")
     events_df = events_df.sort(by=[id_col, clock_col]).with_row_index("event_id")
 
@@ -55,18 +77,16 @@ def create_event_mask(
         (pl.col(clock_col) - pl.col(f"{clock_col}_event")).abs().alias("time_diff")
     )
 
-    if window_size > 0:
+    if has_window:
         if window_location == "both":
-            event_matches = merged_df.filter(pl.col("time_diff") <= window_size)
+            event_matches = merged_df.filter(pl.col("time_diff") <= window)
         elif window_location == "before":
             event_matches = merged_df.filter(
-                (pl.col("time_diff") <= window_size)
-                & (pl.col(clock_col) < pl.col(f"{clock_col}_event"))
+                (pl.col("time_diff") <= window) & (pl.col(clock_col) < pl.col(f"{clock_col}_event"))
             )
         elif window_location == "after":
             event_matches = merged_df.filter(
-                (pl.col("time_diff") <= window_size)
-                & (pl.col(clock_col) > pl.col(f"{clock_col}_event"))
+                (pl.col("time_diff") <= window) & (pl.col(clock_col) > pl.col(f"{clock_col}_event"))
             )
     else:
         # minimize time_diff per event, the timestamps don't match exactly
