@@ -700,14 +700,11 @@ class Intervariable(Aspect):
 
                     if self.renderer:
                         print(f"  Correlation (lag=0): {stats_result['correlation']:.4f}")
-                        if "conditional_stats" in stats_result:
+                        mwu = stats_result.get("mann_whitney_u", {})
+                        if "p_val_cluster" in mwu:
                             print(
-                                f"  When {indicated_col} missing: {obs_col} mean = {stats_result['conditional_stats']['missing_mean']:.3f}"
-                            )
-
-                        if "mannwhitney" in stats_result:
-                            print(
-                                f"  Mann-Whitney p-value: {stats_result['mannwhitney']['p_value']:.4f}, significant = {stats_result['mannwhitney']['p_value'] < self.alpha}"
+                                f"  Cluster-robust p-value: {mwu['p_val_cluster']:.4f}, "
+                                f"case-weighted effect size = {mwu['effect_size']:.3f}"
                             )
                         print()
 

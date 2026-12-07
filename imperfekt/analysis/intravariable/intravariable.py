@@ -444,10 +444,10 @@ class Intravariable(Aspect):
             window_size (timedelta): Size of the temporal window for analysis.
             window_location (str): Location of the temporal window ('before', 'after', 'both').
 
-        The Mann-Whitney test compares rows, but rows of the same case are not independent,
-        so its ``p_val`` is far too small with repeated measurements. ``p_val_cluster`` /
-        ``significance_cluster`` come from a rank test with a case-clustered standard error
-        and should be used for inference instead.
+        The comparison is a case-weighted rank test with a case-clustered standard error:
+        rows of the same case are not independent, and every case counts equally whatever its
+        length. ``p_val_cluster`` / ``significance_cluster`` are the inference results;
+        ``effect_size`` and its CI are the pooled, case-weighted rank-biserial correlation.
 
         Returns:
             self: Returns the instance of Intravariable for method chaining.
@@ -510,8 +510,8 @@ class Intravariable(Aspect):
                 print_info=bool(self.renderer),
                 save_path=self._path(f"{new_path_level_name}/{c}_mwu_results.csv"),
                 save_results=save_results,
-                # Rows of the same case are not independent: also report a p-value
-                # that is robust to that clustering (p_val_cluster).
+                # Rows of the same case are not independent: effect size, CI and p-value
+                # are case-weighted and robust to that clustering.
                 cluster_col=self.id_col,
             )
 

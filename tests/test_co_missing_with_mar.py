@@ -87,7 +87,6 @@ def test_asymmetric_detects_b_missing_when_a_low(analysis):
     res = effect(analysis, indicated="B", observed="A")
     assert res["effect_size"] < -0.5  # A clearly lower when B is missing
     assert res["ci_upper"] < 0
-    assert res["p_val"] < 1e-6
 
 
 def test_asymmetric_is_one_directional(analysis):

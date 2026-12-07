@@ -678,7 +678,7 @@ class IntravariableHTMLReportGenerator:
                         <li>Window duration: {self.analysis.ws_window_size}</li>
                         <li>Window location: {self.analysis.ws_window_location} (before, after, or both sides)</li>
                         <li>This tests whether imperfections coincide with significantly different observations in the time series.</li>
-                        <li><code>p_val</code> treats every row as independent, which is far too optimistic with repeated measurements per case. Use <code>p_val_cluster</code> / <code>significance_cluster</code>, which account for rows of the same case belonging together.</li>
+                        <li><code>p_val_cluster</code> / <code>significance_cluster</code> account for rows of the same case belonging together; the effect size (rank-biserial) and its CI are case-weighted, so every case counts equally whatever its length.</li>
                         <li>Histograms and boxplots visualize the two distributions, making differences visible.</li>
                     </ul>
                 </div>

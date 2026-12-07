@@ -139,16 +139,18 @@ def mwu_two_subgroups(
     print_info: bool = True,
     save_path: str | Path | None = None,
     save_results: bool = True,
-    cluster_col: str | None = None,
+    *,
+    cluster_col: str,
 ) -> dict:
     """
-    Mann-Whitney U test between two groups, with Cliff's delta and its analytic CI.
+    Case-weighted, cluster-robust rank comparison of two groups.
 
-    If ``cluster_col`` is given (e.g. the case id), rows sharing a cluster are not treated
-    as independent: in addition to the classic p-value, a cluster-robust rank test is run
-    (see ``clustered_rank_test``) and reported as ``p_val_cluster`` /
-    ``significance_cluster``. Use it whenever both groups contain repeated measurements of
-    the same cases; the classic p-value is then far too small.
+    Rows sharing a cluster (e.g. the case id ``cluster_col``) are not independent, so the
+    comparison is done by ``clustered_rank_test``: ``effect_size`` (rank-biserial / Cliff's
+    delta analogue), its confidence interval and ``p_val_cluster`` /
+    ``significance_cluster`` all come from it. The effect is pooled (it mixes within- and
+    between-case differences), every case counts equally whatever its length, and the CI and
+    p-value account for the cases as clusters.
     """
     if col1 is None:
         raise ValueError("col1 must be specified")
@@ -159,62 +161,40 @@ def mwu_two_subgroups(
 
     df1_filtered = df1.filter(pl.col(col1).is_not_null())
     df2_filtered = df2.filter(pl.col(col2).is_not_null())
+    if cluster_col not in df1_filtered.columns or cluster_col not in df2_filtered.columns:
+        raise ValueError(f"cluster_col '{cluster_col}' must be present in both DataFrames")
     if print_info:
         print(len(df1_filtered[col1].to_numpy()), len(df2_filtered[col2].to_numpy()))
 
-    stat = stats.mannwhitneyu(
+    cl = clustered_rank_test(
         df1_filtered[col1].to_numpy(),
         df2_filtered[col2].to_numpy(),
-        alternative="two-sided",
-    )
-    u_stat = stat.statistic
-    p_val = stat.pvalue
-
-    # Effect size: rank-biserial correlation (= Cliff's delta) with Cliff's analytic CI.
-    # Replaces a 1000-iteration bootstrap that dominated runtime on large cohorts.
-    r = cliffs_delta_ci(
-        df1_filtered[col1].to_numpy(),
-        df2_filtered[col2].to_numpy(),
-        confidence_level=0.95,
+        df1_filtered[cluster_col].to_numpy(),
+        df2_filtered[cluster_col].to_numpy(),
     )
 
     if print_info:
-        print(f"Mann-Whitney U test results for {col1}/{col2}:")
-        print(f"U-statistic: {u_stat}, P-value: {p_val}")
+        print(f"Case-weighted rank comparison for {col1}/{col2}:")
+        print(f"Cluster-robust p-value ({cl['n_clusters']} clusters): {cl['p_val']}")
         print(
-            f"Rank-biserial correlation: {r['effect_size']}, CI {r['confidence_level']}: [{r['ci_lower']}, {r['ci_upper']}]"
+            f"Rank-biserial correlation: {cl['effect_size']}, CI 0.95: [{cl['ci_lower']}, {cl['ci_upper']}]"
         )
 
     results = {
-        "u_stat": u_stat,
-        "p_val": p_val,
-        "significance": bool(p_val < alpha),
-        "effect_size": r["effect_size"],
-        "confidence_level": r["confidence_level"],
-        "ci_lower": r["ci_lower"],
-        "ci_upper": r["ci_upper"],
+        "effect_size": cl["effect_size"],
+        "confidence_level": 0.95,
+        "ci_lower": cl["ci_lower"],
+        "ci_upper": cl["ci_upper"],
         "size_group_1": len(df1_filtered[col1].to_numpy()),
         "size_group_2": len(df2_filtered[col2].to_numpy()),
         "mean_group_1": df1_filtered[col1].mean(),
         "mean_group_2": df2_filtered[col2].mean(),
         "stdd_group_1": df1_filtered[col1].std(),
         "stdd_group_2": df2_filtered[col2].std(),
+        "p_val_cluster": cl["p_val"],
+        "significance_cluster": bool(cl["p_val"] < alpha),
+        "n_clusters": cl["n_clusters"],
     }
-
-    if cluster_col is not None:
-        if cluster_col not in df1_filtered.columns or cluster_col not in df2_filtered.columns:
-            raise ValueError(f"cluster_col '{cluster_col}' must be present in both DataFrames")
-        cl = clustered_rank_test(
-            df1_filtered[col1].to_numpy(),
-            df2_filtered[col2].to_numpy(),
-            df1_filtered[cluster_col].to_numpy(),
-            df2_filtered[cluster_col].to_numpy(),
-        )
-        results["p_val_cluster"] = cl["p_val"]
-        results["significance_cluster"] = bool(cl["p_val"] < alpha)
-        results["n_clusters"] = cl["n_clusters"]
-        if print_info:
-            print(f"Cluster-robust p-value ({cl['n_clusters']} clusters): {cl['p_val']}")
 
     if save_path and save_results:
         with open(save_path, "w") as f:
@@ -226,25 +206,29 @@ def mwu_two_subgroups(
 
 def clustered_rank_test(x1, x2, clusters1, clusters2) -> dict:
     """
-    Rank-sum test for two groups whose observations are clustered (e.g. repeated
-    measurements per case).
+    Case-weighted rank-sum test for two groups whose observations are clustered (e.g.
+    repeated measurements per case).
 
-    The Mann-Whitney U test assumes independent observations. With many rows per case it
-    treats every row as new evidence, so between-case differences that are unrelated to the
-    grouping produce tiny p-values. Here the pooled values are ranked, the ranks are
-    regressed on the group indicator by OLS, and the slope (difference in mean rank) is
+    The Mann-Whitney U test assumes independent observations and lets long cases dominate.
+    Here the pooled values are ranked and every row gets the weight 1 / (rows of its cluster),
+    so every case counts equally whatever its length. The ranks are regressed on the group
+    indicator by weighted least squares; the slope (case-weighted difference in mean rank) is
     tested with a cluster-robust (CR1 sandwich) standard error and a t distribution with
-    G - 1 degrees of freedom, G being the number of clusters. This is the rank-based
-    analogue of a cluster-robust t-test; without clustering it reduces to the usual
-    rank-sum comparison.
+    G - 1 degrees of freedom, G being the number of clusters. With equal-size clusters the
+    weights are constant and the result equals the unweighted analysis.
+
+    ``effect_size`` = 2 * slope / N (N = number of values) is the rank-biserial correlation /
+    Cliff's delta analogue; for 0/1 values it is the difference of the case-weighted shares.
+    ``ci_lower`` / ``ci_upper`` is its 95 % CI, clipped to [-1, 1].
 
     Parameters:
-        x1, x2: Values of the two groups.
+        x1, x2: Values of the two groups (NaN values are dropped).
         clusters1, clusters2: Cluster label of every value (same length as x1 / x2).
 
     Returns:
-        dict: t_stat, p_val, n_clusters, mean_rank_diff (group 1 minus group 2).
-              p_val is nan if there are fewer than 2 clusters or no variation.
+        dict: t_stat, p_val, n_clusters, mean_rank_diff (group 1 minus group 2), effect_size,
+              ci_lower, ci_upper. effect_size is nan only if a group is empty; p_val, t_stat
+              and the CI are nan if there are fewer than 2 clusters or no variation.
     """
     x1 = np.asarray(x1, dtype=float)
     x2 = np.asarray(x2, dtype=float)
@@ -254,34 +238,53 @@ def clustered_rank_test(x1, x2, clusters1, clusters2) -> dict:
     keep = ~np.isnan(y)
     y, d, clusters = y[keep], d[keep], clusters[keep]
 
-    _, g = np.unique(clusters, return_inverse=True)
-    n, n_clusters = len(y), int(g.max()) + 1 if len(y) else 0
-    out = {"t_stat": np.nan, "p_val": np.nan, "n_clusters": n_clusters, "mean_rank_diff": np.nan}
+    _, g, counts = np.unique(clusters, return_inverse=True, return_counts=True)
+    n, n_clusters = len(y), len(counts)
+    out = {
+        "t_stat": np.nan,
+        "p_val": np.nan,
+        "n_clusters": n_clusters,
+        "mean_rank_diff": np.nan,
+        "effect_size": np.nan,
+        "ci_lower": np.nan,
+        "ci_upper": np.nan,
+    }
     n1 = d.sum()
-    if n_clusters < 2 or n1 == 0 or n1 == n:
+    if n1 == 0 or n1 == n:
         return out
 
     r = stats.rankdata(y)
-    beta = r[d == 1].mean() - r[d == 0].mean()
-    fitted = np.where(d == 1, r[d == 1].mean(), r[d == 0].mean())
-    e = r - fitted
+    w = 1 / counts[g]
+    mean1 = np.average(r[d == 1], weights=w[d == 1])
+    mean0 = np.average(r[d == 0], weights=w[d == 0])
+    beta = mean1 - mean0
+    out["mean_rank_diff"] = float(beta)
+    out["effect_size"] = float(2 * beta / n)
+    if n_clusters < 2:
+        return out
 
-    # OLS with X = [1, d]: (X'X)^-1 and the per-cluster scores X_g' e_g
-    xtx_inv = np.linalg.inv(np.array([[n, n1], [n1, n1]]))
-    s0 = np.bincount(g, weights=e, minlength=n_clusters)
-    s1 = np.bincount(g, weights=d * e, minlength=n_clusters)
+    e = r - np.where(d == 1, mean1, mean0)
+
+    # WLS with X = [1, d]: (X'WX)^-1 and the per-cluster scores sum(w * x * e)
+    sw, sw1 = w.sum(), w[d == 1].sum()
+    xtwx_inv = np.linalg.inv(np.array([[sw, sw1], [sw1, sw1]]))
+    s0 = np.bincount(g, weights=w * e, minlength=n_clusters)
+    s1 = np.bincount(g, weights=w * d * e, minlength=n_clusters)
     scores = np.column_stack([s0, s1])
     meat = scores.T @ scores
     correction = n_clusters / (n_clusters - 1) * (n - 1) / (n - 2)
-    var_beta = correction * (xtx_inv @ meat @ xtx_inv)[1, 1]
+    var_beta = correction * (xtwx_inv @ meat @ xtwx_inv)[1, 1]
     if var_beta <= 0:
         return out
 
-    t_stat = beta / np.sqrt(var_beta)
+    se = np.sqrt(var_beta)
+    t_stat = beta / se
+    half = stats.t.ppf(0.975, df=n_clusters - 1) * se
     out.update(
         t_stat=float(t_stat),
         p_val=float(2 * stats.t.sf(abs(t_stat), df=n_clusters - 1)),
-        mean_rank_diff=float(beta),
+        ci_lower=float(np.clip(2 * (beta - half) / n, -1, 1)),
+        ci_upper=float(np.clip(2 * (beta + half) / n, -1, 1)),
     )
     return out
 

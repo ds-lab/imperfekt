@@ -713,7 +713,7 @@ if __name__ == "__main__":
             if "mann_whitney_u" in comparison["statistical_tests"]:
                 u_test = comparison["statistical_tests"]["mann_whitney_u"]
                 print(
-                    f"  Mann-Whitney U p-value: {u_test['p_value']:.4f} (significant: {u_test['significant_05']})"
+                    f"  Cluster-robust p-value: {u_test['p_val_cluster']:.4f} (significant: {u_test['significance_cluster']})"
                 )
 
     except Exception as e:

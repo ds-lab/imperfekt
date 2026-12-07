@@ -664,7 +664,6 @@ class IntervariableHTMLReportGenerator:
                 try:
                     if isinstance(stats_result, dict):
                         correlation = stats_result.get("correlation", "N/A")
-                        mannwhitney_p = stats_result.get("mann_whitney_u", {}).get("p_val", "N/A")
                         cluster_p = stats_result.get("mann_whitney_u", {}).get(
                             "p_val_cluster", "N/A"
                         )
@@ -695,10 +694,6 @@ class IntervariableHTMLReportGenerator:
                                 <div class="metric">
                                     <div class="metric-value">{safe_format_value(correlation, 4)}</div>
                                     <div class="metric-label">Correlation (lag=0)</div>
-                                </div>
-                                <div class="metric">
-                                    <div class="metric-value">{safe_format_value(mannwhitney_p, 4)}</div>
-                                    <div class="metric-label">Mann-Whitney p-value (rows as independent)</div>
                                 </div>
                                 <div class="metric">
                                     <div class="metric-value">{safe_format_value(cluster_p, 4)}</div>

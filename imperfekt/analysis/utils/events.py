@@ -1,6 +1,9 @@
 from datetime import timedelta
 
+import numpy as np
 import polars as pl
+
+from imperfekt.analysis.utils.statistics_utils import clustered_rank_test
 
 
 def filter_events_df(
@@ -127,3 +130,70 @@ def calculate_event_percentage(event_mask: pl.DataFrame) -> float:
     event_percentage = (event_count / total_count) * 100
 
     return event_percentage
+
+
+def compare_event_imperfection(
+    mask: pl.DataFrame,
+    event_mask: pl.DataFrame,
+    cols: list[str],
+    id_col: str = "id",
+    clock_col: str = "clock",
+    alpha: float = 0.05,
+) -> pl.DataFrame:
+    """
+    Compare the imperfection share of event and non-event rows, one row per column.
+
+    ``mask`` holds 0/1 values per column (nulls ignored), ``event_mask`` a boolean
+    ``event_mask``; both are joined on (id, clock). Shares are case-weighted (each case
+    counts equally, in percent); the CI and ``p_val_cluster`` come from
+    ``clustered_rank_test`` with the cases as clusters.
+    """
+    joined = mask.join(
+        event_mask.select([id_col, clock_col, "event_mask"]), on=[id_col, clock_col], how="inner"
+    ).with_columns(pl.col("event_mask").fill_null(False))
+
+    rows = []
+    for col in cols:
+        sub = joined.filter(pl.col(col).is_not_null())
+        x = sub[col].to_numpy().astype(float)
+        ev = sub["event_mask"].to_numpy()
+        ids = sub[id_col].to_numpy()
+        _, inv, counts = np.unique(ids, return_inverse=True, return_counts=True)
+        w = 1 / counts[inv]
+
+        def share(sel):
+            return 100 * np.sum(w[sel] * x[sel]) / np.sum(w[sel]) if sel.any() else np.nan
+
+        res = clustered_rank_test(x[ev], x[~ev], ids[ev], ids[~ev])
+        event_pct, non_event_pct = share(ev), share(~ev)
+        rows.append(
+            {
+                "variable": col,
+                "n_event_rows": int(ev.sum()),
+                "n_non_event_rows": int((~ev).sum()),
+                "event_pct": event_pct,
+                "non_event_pct": non_event_pct,
+                "difference_pct": event_pct - non_event_pct,
+                "ci_lower_pct": 100 * res["ci_lower"],
+                "ci_upper_pct": 100 * res["ci_upper"],
+                "p_val_cluster": res["p_val"],
+                "significance_cluster": bool(res["p_val"] < alpha),
+                "n_clusters": res["n_clusters"],
+            }
+        )
+    return pl.DataFrame(
+        rows,
+        schema={
+            "variable": pl.String,
+            "n_event_rows": pl.Int64,
+            "n_non_event_rows": pl.Int64,
+            "event_pct": pl.Float64,
+            "non_event_pct": pl.Float64,
+            "difference_pct": pl.Float64,
+            "ci_lower_pct": pl.Float64,
+            "ci_upper_pct": pl.Float64,
+            "p_val_cluster": pl.Float64,
+            "significance_cluster": pl.Boolean,
+            "n_clusters": pl.Int64,
+        },
+    )

@@ -271,7 +271,7 @@ For each imperfect instance at time $t^*$:
 
 1. Define a window: $[t^* - \Delta t, t^* + \Delta t]$ (default $\Delta t = 5$ minutes)
 2. Collect all **observed** values of the same variable within this window
-3. Compare the distribution of "near-imperfect" values to the overall distribution
+3. Compare the distribution of "near-imperfect" values to the overall distribution with a case-weighted, cluster-robust rank test (`p_val_cluster`, case-weighted rank-biserial `effect_size` with CI)
 
 #### Window Location Options
 

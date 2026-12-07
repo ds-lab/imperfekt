@@ -327,6 +327,8 @@ Where:
 - $n_1$ = count of imperfect observations
 - $n_0$ = count of non-imperfect observations
 
+In the implementation the reported effect size and p-value (`p_val_cluster`) are case-weighted and cluster-robust: every case counts equally and rows of the same case are treated as one cluster.
+
 #### Interpretation
 
 | $r_{rb}$ | Interpretation |

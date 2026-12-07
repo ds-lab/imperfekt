@@ -19,6 +19,7 @@ from imperfekt.analysis.utils import (
 )
 from imperfekt.analysis.utils.events import (
     calculate_event_percentage,
+    compare_event_imperfection,
     create_event_mask,
     filter_events_df,
 )
@@ -211,6 +212,7 @@ class Imperfekt:
         # Result Persistence
         self.group_results = {}
         self.event_results = {}
+        self.event_comparison: pl.DataFrame | None = None
 
         # Group comparison results, populated by run_grouped_analysis in 'metrics' mode
         self.group_comparison_descriptives: pl.DataFrame | None = None
@@ -973,6 +975,8 @@ class Imperfekt:
 
         This method extracts a binary event mask from a event_df to split the initial df into event and non-event subsets.
         Subsequently, all analyzes that do not depend on ordered timestamps are performed and their results stored in <imperfect_object>.event_results.
+        In addition, a case-weighted, cluster-robust comparison of the imperfection share between event and non-event rows
+        (one row per column) is stored in <imperfect_object>.event_comparison and saved as events/event_comparison.csv.
 
         Included Analyses are:
         - Preliminary: DataFrame description, Observed Value Correlation, Normality tests.
@@ -992,7 +996,7 @@ class Imperfekt:
             save_results (bool): Whether to save the results of the analysis.
 
         Returns:
-            None, updates <imperfect_object>.event_results
+            None, updates <imperfect_object>.event_results and <imperfect_object>.event_comparison
         """
         pretty_printing.rich_info("Starting event-based analysis...")
 
@@ -1051,6 +1055,19 @@ class Imperfekt:
             event_save_path.mkdir(parents=True, exist_ok=True)
         else:
             event_save_path = None
+
+        self.event_comparison = compare_event_imperfection(
+            self.mask,
+            events_mask.select([self.id_col, self.clock_col, "event_mask"]),
+            list(self.cols),
+            id_col=self.id_col,
+            clock_col=self.clock_col,
+            alpha=self.alpha,
+        )
+        if self.renderer:
+            print(self.event_comparison)
+        if event_save_path is not None and save_results:
+            self.event_comparison.write_csv(event_save_path / "event_comparison.csv")
 
         for df, label, child_mask in zip(
             [event_df, non_event_df], ["event", "non_event"], event_masks

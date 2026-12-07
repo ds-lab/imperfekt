@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Breaking
+
+- **`mwu_two_subgroups` requires `cluster_col`; `p_val`, `u_stat` and `significance` are removed.**
+  Only `p_val_cluster` / `significance_cluster` remain, and `effect_size` and the CI are
+  case-weighted and cluster-robust. `clustered_rank_test` is case-weighted (every case counts
+  equally) and also returns `effect_size`, `ci_lower`, `ci_upper`. Affects `ws_mwu_result` and
+  `ac_asymmetric_statistical_results`.
+
+### Added
+
+- `Imperfekt.event_comparison` (also saved as `events/event_comparison.csv`) from the new
+  `compare_event_imperfection`: case-weighted imperfection share in event vs. non-event rows per
+  column, with CI and cluster-robust p-value.
+
 ### Fixed
 
 - `Intravariable.windowed_significance()` no longer overwrites `self.df`, so `gap_returns()` works after it.
