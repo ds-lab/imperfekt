@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 ### Breaking
 
@@ -44,6 +44,11 @@
 
 ### Added
 
+- **`imperfekt.case_metrics(df, ...)`** returns the case-level metrics of all four aspects as
+  one long table `id | aspect | variable | metric | value` (`value` is Float64, `variable` is
+  null for intervariable and irregularity). `Imperfekt.case_metrics()` does the same on the
+  object's mask (including the cohort plausibility mask) and stores it in
+  `case_metrics_table`. `cross_aspect_correlation` is built on this table.
 - **`imperfekt.stratify(case_long, aspect, variable=None, thresholds=None, id_col="id")`**
   assigns the quadrants Q_alpha to Q_delta (and Q_complete) from the long case-metrics table
   for `"intravariable"` (one variable per call), `"intervariable"`, `"irregularity"` and
@@ -52,12 +57,6 @@
 - **`imperfekt.compare_groups(case_long, groups, ...)`** tests the case metrics between groups
   on the long table and returns `(descriptives, results, posthoc)`, with the FDR correction per
   family and the post-hoc gating that `run_grouped_analysis` used to do internally.
-
-- **`imperfekt.case_metrics(df, ...)`** returns the case-level metrics of all four aspects as
-  one long table `id | aspect | variable | metric | value` (`value` is Float64, `variable` is
-  null for intervariable and irregularity). `Imperfekt.case_metrics()` does the same on the
-  object's mask (including the cohort plausibility mask) and stores it in
-  `case_metrics_table`. `cross_aspect_correlation` is built on this table.
 
 ### Fixed
 
