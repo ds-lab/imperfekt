@@ -63,11 +63,9 @@ IntravariableImperfection
 │   └── generate_html_report()        # Create HTML summary
 │
 └── results: IntravariableResults
-    ├── cs_overall_statistics: pl.DataFrame
     ├── cs_case_level_statistics: pl.DataFrame
     ├── gs_gaps_observation_runs: pl.DataFrame
     ├── gs_gaps_df: dict[str, pl.DataFrame]
-    ├── gs_gap_dominant: dict[str, pl.DataFrame]     # per-column dominant gap length summary
     ├── gs_gap_burstiness: dict[str, pl.DataFrame]   # per-column gap burstiness summary
     ├── gr_gap_returns: pl.DataFrame
     ├── gr_gap_kruskal: dict
@@ -86,7 +84,7 @@ IntravariableImperfection
 
 ### 1. Column Statistics (`column_statistics`)
 
-Quantifies the prevalence of imperfection for each variable at both overall and case (ID) levels.
+Quantifies the prevalence of imperfection for each variable at the case (ID) level.
 
 **Library**: [Polars](https://docs.pola.rs/)
 
@@ -116,13 +114,6 @@ Analyzes the temporal structure of gaps (consecutive imperfect values) and the v
 
 **Library**: [Polars](https://docs.pola.rs/), [SciPy](https://docs.scipy.org/) [[1]](#references)
 
-#### Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `bin_resolution_seconds` | `60.0` | Bin width in seconds for dominant gap length detection |
-| `adherence_tolerance` | `0.5` | Fractional tolerance around the dominant gap for adherence rate |
-
 #### Gap Length Analysis
 
 Computes the duration between consecutive observed values:
@@ -132,20 +123,6 @@ $$
 $$
 
 Where $t$ represents timestamps of observed (non-imperfect) values.
-
-#### Dominant Gap Length
-
-Identifies the most frequently occurring gap duration using the same binning approach as the Irregularity module, enabling direct comparison between the two.
-
-Only rows with `count_clock_no > 0` are used — i.e. intervals where at least one imperfect value sits between two observations. Rows with `count_clock_no == 0` are adjacent observations with no imperfection between them; those are equivalent to the inter-observation intervals analyzed by the Irregularity module and are excluded here to avoid overlap.
-
-Gap lengths are discretised into bins of width `bin_resolution_seconds`. The bin with the highest count is the **dominant gap**.
-
-| Metric | Description |
-|--------|-------------|
-| `dominant_gap_seconds` | Centre of the most frequent gap-length bin |
-| `gap_adherence_rate` | Fraction of all gaps within $[\text{dominant} \times (1 - \text{tol}),\ \text{dominant} \times (1 + \text{tol})]$ |
-| `gap_normalized_entropy` | $H / \log_2(n_{\text{bins}}) \in [0, 1]$: 0 = all gaps equal length, 1 = maximally spread |
 
 #### Gap Burstiness
 
@@ -165,7 +142,7 @@ Where $\mu$ and $\sigma$ are the mean and standard deviation of all gap lengths 
 
 Requires at least 3 gaps; returns `null` otherwise.
 
-**Comparability with Irregularity module**: `gap_adherence_rate`, `gap_normalized_entropy`, and `gap_burstiness_coeff` use the same underlying computations as the Irregularity module's `adherence_rate`, `normalized_entropy`, and `burstiness_coeff`. This allows direct comparison of the observation-time rhythm (Irregularity) with the gap-length rhythm (Gap Statistics).
+The per-case dominant gap, adherence and entropy are in `case_metrics()`.
 
 #### Gap Return Analysis (MNAR Investigation)
 
@@ -358,7 +335,7 @@ Analyzes imperfection patterns by calendar/clock time to detect **provider-level
 
 ### 7. Case-Level Metrics (`case_metrics`)
 
-Computes the four canonical case-level intravariable metrics — one row per (case × variable) —
+Computes the canonical case-level intravariable metrics — one row per (case × variable) —
 stored in `results.cm_case_metrics`.
 
 Independent of `column_statistics()` and `gap_statistics()`; it neither needs nor runs them.
@@ -373,6 +350,14 @@ With $T$ the timestamps of a case and $\mathcal{T}_i$ those where variable $i$ i
 | `indicated_centroid` | $\dfrac{1}{\lvert\mathcal{T}_i\rvert}\sum_{t \in \mathcal{T}_i}\dfrac{t - t_{\min}}{t_{\max} - t_{\min}}$ | $[0, 1]$ | positional, not ordered |
 | `gap_adh_rate` | $\dfrac{1}{\lvert\Delta t_{\text{gap}}\rvert}\sum_{l}\mathbb{I}(\lvert l - \delta^{*}_{\text{gap}}\rvert \le \epsilon\,\delta^{*}_{\text{gap}})$ | $[0, 1]$ | **lower** (inverted) |
 | `gap_entropy` | $\dfrac{-\sum_k p_k \log_2 p_k}{\log_2 K_{\text{gap}}}$ | $[0, 1]$ | higher |
+
+Two further metrics are descriptive *levels*: they locate a case on the time scale but say
+nothing about data quality, so `stratify` and `compare_groups` do not use them.
+
+| Metric | Description |
+|--------|-------------|
+| `gap_median_seconds` | Median gap length of the case and variable in seconds; null without a gap, defined from one gap on |
+| `gap_dominant_seconds` | The dominant gap length in seconds (the reference of `gap_adh_rate`); null where `gap_adh_rate` is null |
 
 `indicated_centroid` describes *where* the imperfection sits on the case's normalized timeline
 ($\approx 0$ front-loaded, $\approx 0.5$ symmetric, $\approx 1$ back-loaded) rather than how much
@@ -391,7 +376,7 @@ of it there is, which is why it has no "more imperfect" direction.
 | `bin_resolution_seconds` | 60.0 | Bin width for entropy/adherence computation |
 | `adherence_tolerance` | 0.5 | Fractional tolerance $\epsilon$ for `gap_adh_rate` |
 | `min_intervals` | 2 | Minimum gaps for `gap_adh_rate` and `gap_entropy` |
-| `save_results` | `True` | Write CSVs to `save_path` |
+| `save_results` | `True` | Write CSVs to `save_path`, including `case_summary.csv` (`imperfekt.summarize` of the table) |
 
 #### Strata
 
@@ -450,8 +435,8 @@ analysis = IntravariableImperfection(
 # Run all analyses
 analysis.run(
     save_results=True,
-    bin_resolution_seconds=60.0,  # bin width for dominant gap detection
-    adherence_tolerance=0.5,  # tolerance around dominant gap for adherence rate
+    bin_resolution_seconds=60.0,  # bin width for gap entropy and adherence
+    adherence_tolerance=0.5,  # tolerance around the dominant gap for adherence rate
     window_size=timedelta(minutes=5),
     window_location="both",
 )

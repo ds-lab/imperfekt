@@ -1,13 +1,11 @@
-import itertools
 import traceback
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-import numpy as np
 import plotly.graph_objects as go
 import polars as pl
-from scipy.stats import spearmanr
 
+from imperfekt.analysis import case_metrics as case_metrics_module
 from imperfekt.analysis.intervariable import (
     asymmetric_analysis,
     marmnar,
@@ -42,7 +40,6 @@ class IntervariablePlots:
 class IntervariableResults:
     def __init__(self):
         # Analytical results
-        self.rs_overall_statistics: pl.DataFrame | None = None
         self.rs_case_level_statistics: pl.DataFrame | None = None
         self.rs_empty_statistics: tuple | None = None
         self.rs_empty_case_level_statistics: pl.DataFrame | None = None
@@ -345,52 +342,7 @@ class IntervariableImperfection:
                 library=self.plot_library,
             )
 
-        # 3. Row-wise imperfect-variable completeness
-        self.results.rs_overall_statistics = row_statistics.analyze_row_imperfection(
-            mask_df=self.mask,
-            cols=self.cols,
-            id_col=self.id_col,
-            clock_col=self.clock_col,
-            clock_no_col=self.clock_no_col,
-            save_path=self._path(f"{new_path_level_name}/row_completeness_stats.csv")
-            if self.save_path
-            else None,
-            save_results=save_results,
-        )
-
-        if self.renderer and self.results.rs_overall_statistics is not None:
-            print("Row Completeness Stats:")
-            print(
-                self.results.rs_overall_statistics.describe(interpolation="linear"),
-                "\n",
-            )
-
-        if self.results.rs_overall_statistics is not None:
-            visualization_utils.plot_histogram(
-                self.results.rs_overall_statistics,
-                x="indicated_vars_pct",
-                title="Imperfect Variables Per Row Percentage",
-                xaxis_title="Imperfect Variables Percentage",
-                yaxis_title="#Cases",
-                renderer=self.renderer,
-                save_path=self._path(f"{new_path_level_name}/indicated_vars_pct_histogram.png"),
-                save_results=save_results,
-                library=self.plot_library,
-            )
-        if self.results.rs_overall_statistics is not None:
-            visualization_utils.plot_histogram(
-                self.results.rs_overall_statistics,
-                x="indicated_vars_pct",
-                title="Imperfect Variables Per Row Percentage",
-                xaxis_title="Imperfect Variables Percentage",
-                yaxis_title="#Cases",
-                renderer=self.renderer,
-                save_path=self._path(f"{new_path_level_name}/indicated_vars_pct_histogram.png"),
-                save_results=save_results,
-                library=self.plot_library,
-            )
-
-        # 4. Imperfect-variable stats per ID
+        # 3. Imperfect-variable stats per ID
         self.results.rs_case_level_statistics = row_statistics.analyze_row_imperfection_per_id(
             mask_df=self.mask,
             cols=self.cols,
@@ -1010,11 +962,6 @@ class IntervariableImperfection:
         except Exception as e:
             print(traceback.format_exc())
             print(f"🚩Error in case metrics: {e}")
-        try:
-            self._build_summary(save_results=save_results)
-        except Exception as e:
-            print(traceback.format_exc())
-            print(f"🚩Error building intervariable summary: {e}")
 
     def generate_html_report(
         self, report_path: str = "intervariable_report.html", title: str | None = None
@@ -1039,103 +986,6 @@ class IntervariableImperfection:
         if self.save_path:
             return self.save_path / subpath
         return None
-
-    def _build_summary(self, save_results: bool = True) -> pl.DataFrame:
-        """Build a tall two-column (name / value) summary CSV from all sub-analysis results.
-
-        Written to <save_path>/intervariable_summary.csv when save_results is True
-        and self.save_path is set.
-
-        Returns:
-            pl.DataFrame with columns ["name", "value"] (both pl.Utf8).
-        """
-        rows: list[tuple[str, str | None]] = []
-
-        def _add(name: str, value) -> None:
-            rows.append((name, str(value) if value is not None else None))
-
-        # --- Row statistics ---
-        if self.results.rs_overall_statistics is not None:
-            try:
-                rs = self.results.rs_overall_statistics
-                _add("rs_indicated_vars_pct_mean", rs["indicated_vars_pct"].mean())
-                _add("rs_indicated_vars_pct_median", rs["indicated_vars_pct"].median())
-                _add(
-                    "rs_indicated_vars_pct_p25",
-                    rs["indicated_vars_pct"].quantile(0.25, interpolation="nearest"),
-                )
-                _add(
-                    "rs_indicated_vars_pct_p75",
-                    rs["indicated_vars_pct"].quantile(0.75, interpolation="nearest"),
-                )
-                _add("rs_indicated_vars_pct_max", rs["indicated_vars_pct"].max())
-            except Exception:
-                pass
-
-        # --- MCAR test ---
-        if self.results.mcar_results is not None:
-            try:
-                mcar_r = self.results.mcar_results["little_mcar_test"]
-                _add("mcar_test_statistic", mcar_r.get("test_statistic"))
-                _add("mcar_p_value", mcar_r.get("p_value"))
-                _add("mcar_cramers_v", mcar_r.get("cramers_v"))
-            except Exception:
-                pass
-
-        # --- MAR/MNAR test ---
-        if self.results.mar_mnar_results is not None:
-            try:
-                for row in self.results.mar_mnar_results.iter_rows(named=True):
-                    col = row["column"]
-                    _add(f"mar_mnar_{col}_lrt_statistic", row.get("lrt_statistic"))
-                    _add(f"mar_mnar_{col}_p_value", row.get("p_value"))
-                    auc_mar = row.get("auc_mar")
-                    auc_mnar = row.get("auc_mnar")
-                    auc_delta = (
-                        (auc_mnar - auc_mar)
-                        if (auc_mar is not None and auc_mnar is not None)
-                        else None
-                    )
-                    _add(f"mar_mnar_{col}_auc_delta", auc_delta)
-            except Exception:
-                pass
-
-        # --- Symmetric correlation (upper triangle only, col_i < col_j lexicographically) ---
-        if self.results.sc_chi2_intervariable_matrix is not None:
-            try:
-                for row in self.results.sc_chi2_intervariable_matrix.iter_rows(named=True):
-                    ci, cj = row["col_i"], row["col_j"]
-                    if ci < cj:
-                        _add(f"sc_{ci}__{cj}_cramers_v", row.get("cramer_v"))
-                        _add(f"sc_{ci}__{cj}_p_value", row.get("p_value"))
-            except Exception:
-                pass
-
-        # --- Asymmetric cross-correlation at lag 0 ---
-        if self.results.ac_asymmetric_crosscorrelation:
-            try:
-                for pair_key, ccf_df in self.results.ac_asymmetric_crosscorrelation.items():
-                    if ccf_df is None:
-                        continue
-                    lag0_rows = ccf_df.filter(pl.col("lag") == 0)
-                    if not lag0_rows.is_empty():
-                        val = lag0_rows["crosscorr"][0]
-                        _add(f"ac_{pair_key}_lag0", val if val == val else None)  # NaN check
-            except Exception:
-                pass
-
-        # --- Metadata ---
-        _add("meta_alpha", self.alpha)
-
-        summary = pl.DataFrame(
-            {"name": [r[0] for r in rows], "value": [r[1] for r in rows]},
-            schema={"name": pl.Utf8, "value": pl.Utf8},
-        )
-
-        if self.save_path and save_results:
-            summary.write_csv(self.save_path / "intervariable_summary.csv")
-
-        return summary
 
     def case_metrics(
         self,
@@ -1184,6 +1034,9 @@ class IntervariableImperfection:
         self.results.cm_case_metrics = base.select([self.id_col, *self.CASE_METRIC_COLS])
         if save_results and path:
             self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
+            case_metrics_module.write_case_summary(
+                self.results.cm_case_metrics, "intervariable", self.id_col, False, path
+            )
         return self
 
     def _restrict_to_occasions(self):
@@ -1291,6 +1144,3 @@ if __name__ == "__main__":
     intervariable_imperfection.run(
         save_results=True, lagged_crosscorr_max_lag=5, asymmetric_analysis_max_lag=5
     )
-
-    print("\n=== intervariable_summary.csv ===")
-    print(pl.read_csv("test/intervariable_summary.csv"))

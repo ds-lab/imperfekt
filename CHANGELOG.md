@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- **The pooled `*_summary.csv` files and `_build_summary()` are removed** from
+  `IntravariableImperfection`, `IntervariableImperfection` and `Irregularity`. The cohort
+  figures now come from the case-level metrics, where every case counts equally
+  (`imperfekt.summarize`, see below). The individual test results (Kruskal-Wallis, Mann-Whitney,
+  Markov, MCAR, MAR/MNAR, symmetric correlation) are still written to their own files.
+- **`Irregularity.dominant_frequency()` is removed**, with `domf_frequency_summary`,
+  `domf_bin_counts`, the `domf_interval_frequency_bar` plot, `compute_dominant_frequency` and
+  `plot_interval_frequency_bar`. Use `interval_dominant_seconds` and `interval_adh_rate` of
+  `case_metrics`.
+- **Pooled result fields are removed:** `cs_overall_statistics` (and `analyze_column_imperfection`),
+  `gs_gap_dominant` (and `compute_gap_dominant_length`), `rs_overall_statistics` (and
+  `analyze_row_imperfection`), `ins_global_statistics` (and `compute_global_interval_statistics`).
+  The HTML reports no longer show the overall tables; their case-level parts remain.
+- **`IntravariableImperfection.gap_statistics()` no longer takes `bin_resolution_seconds` and
+  `adherence_tolerance`**, and `gs_bin_resolution_seconds` / `gs_adherence_tolerance` are removed.
+  `case_metrics()` still takes them.
+- **`entropy_adherence` returns an additional `dominant_seconds` column.**
+
+### Added
+
+- **`imperfekt.summarize(case_long)`** describes the whole cohort from the long case-metrics
+  table: one row per (aspect, variable, metric) with `n`, `n_defined`, `pct_defined`, `mean`,
+  `std`, `median`, `q25`, `q75`, `min`, `max`, `whisker_low` and `whisker_high`. It is the group
+  comparison's descriptives with the cohort as a single group.
+- **Four descriptive level metrics:** `gap_median_seconds`, `gap_dominant_seconds`,
+  `interval_median_seconds` and `interval_dominant_seconds`. They are in `case_metrics` and the
+  classes' `CASE_METRIC_COLS`, but `stratify` and `compare_groups` ignore them.
+- **`case_metrics(save_results=True)` also writes `case_metrics/case_summary.csv`** in all four
+  aspect classes.
+
 ## 0.9.0
 
 ### Breaking

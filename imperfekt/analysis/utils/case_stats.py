@@ -71,7 +71,8 @@ def entropy_adherence(
 
     Returns:
         pl.DataFrame: One row per group with ``by`` and entropy_bits, normalized_entropy,
-            adherence_rate, n_adhering_intervals (Float64).
+            adherence_rate, n_adhering_intervals, dominant_seconds (Float64): the dominant
+            bin in seconds. Null exactly where adherence_rate is null.
     """
     binned = durations.with_columns(
         (pl.col(col) / bin_resolution_seconds).round(0).cast(pl.Int64).alias("_bin")
@@ -129,9 +130,20 @@ def entropy_adherence(
                     "adherence_rate",
                     "n_adhering_intervals",
                 )
-            ]
+            ],
+            pl.when(too_few)
+            .then(None)
+            .otherwise(pl.col("_dominant_seconds"))
+            .alias("dominant_seconds"),
         )
         .select(
-            [*by, "entropy_bits", "normalized_entropy", "adherence_rate", "n_adhering_intervals"]
+            [
+                *by,
+                "entropy_bits",
+                "normalized_entropy",
+                "adherence_rate",
+                "n_adhering_intervals",
+                "dominant_seconds",
+            ]
         )
     )

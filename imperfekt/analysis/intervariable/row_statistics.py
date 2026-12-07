@@ -109,59 +109,6 @@ def analyze_all_null_rows_per_id(
     return per_id_df
 
 
-def analyze_row_imperfection(
-    mask_df: pl.DataFrame,
-    cols: list | None = None,
-    id_col: str = "id",
-    clock_col: str = "clock",
-    clock_no_col: str = "clock_no",
-    save_path: str | Path | None = None,
-    save_results: bool = True,
-) -> pl.DataFrame | None:
-    """
-    Analyze the completeness of rows in the DataFrame and calculate the percentage of imperfect variables.
-
-    Parameters:
-        mask_df (pl.DataFrame): imperfection mask DataFrame where 1 indicates imperfect values and 0 indicates present values.
-        cols (list, optional): List of columns to analyze for imperfection. If None, all columns are considered.
-        id_col (str): The name of the column representing the unique identifier for each row. Defaults to "id".
-        clock_col (str): The name of the column representing the clock time. Defaults to "clock".
-        clock_no_col (str): The name of the column representing the clock number (integer index that orders time-series). Defaults to "clock_no".
-        save_path (str, optional): Path to save the results. If None, results are not saved.
-        save_results (bool): Whether to save the results to a CSV file. Defaults to True.
-
-    Returns:
-        pl.DataFrame: A DataFrame containing the count of imperfect variables per row and their percentage.
-                      The DataFrame will have columns 'indicated_vars' and 'indicated_vars_pct'.
-    """
-    if cols is None:
-        cols = mask_df.columns
-    cols = [c for c in cols if c not in {id_col, clock_col, clock_no_col}]
-
-    total_rows = mask_df.height
-
-    if total_rows == 0:
-        return None
-
-    expr = pl.fold(
-        acc=pl.lit(0),
-        function=lambda acc, x: acc + x,
-        exprs=[pl.col(c) for c in cols],
-    ).alias("indicated_vars")
-    indicated_vars_per_row = mask_df.with_columns(expr)
-
-    indicated_vars_per_row = indicated_vars_per_row.with_columns(
-        (pl.col("indicated_vars") / len(cols) * 100).alias("indicated_vars_pct")
-    )
-
-    if save_path and save_results:
-        # Save the results to a CSV file if a path is provided
-        indicated_vars_per_row.describe().write_csv(save_path)
-        print(f"Overall row imperfection stats saved to {save_path}.")
-
-    return indicated_vars_per_row
-
-
 def analyze_row_imperfection_per_id(
     mask_df: pl.DataFrame,
     cols: list | None = None,
@@ -191,15 +138,21 @@ def analyze_row_imperfection_per_id(
         cols = mask_df.columns
     cols = [c for c in cols if c not in {id_col, clock_col, clock_no_col}]
 
-    df = analyze_row_imperfection(mask_df, cols)
-
-    if df is None:
+    if mask_df.height == 0:
         return pl.DataFrame(
             {
                 id_col: [],
                 "avg_indicated_vars_pct": [],
             }
         )
+
+    df = mask_df.with_columns(
+        (
+            pl.fold(acc=pl.lit(0), function=lambda acc, x: acc + x, exprs=[pl.col(c) for c in cols])
+            / len(cols)
+            * 100
+        ).alias("indicated_vars_pct")
+    )
 
     # Group by ID and calculate the average percentage of imperfect variables
     per_id_df = (
@@ -439,7 +392,5 @@ if __name__ == "__main__":
     )
     per_id_df = analyze_all_null_rows_per_id(mask_df)
     print(per_id_df)
-    indicated_vars_count = analyze_row_imperfection(mask_df)
-    print(f"indicated parameter observations at a certain point in time: {indicated_vars_count}")
     per_id_indicated_vars = analyze_row_imperfection_per_id(mask_df)
     print(per_id_indicated_vars)

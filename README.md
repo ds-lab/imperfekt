@@ -60,7 +60,6 @@ analyzer = Imperfekt(
 
 # Simple intravariable imperfection stats
 analyzer.intravariable.column_statistics(save_results=True)
-print(analyzer.intravariable.results.cs_overall_statistics)
 print(analyzer.intravariable.results.cs_case_level_statistics)
 
 # Run full imperfection analysis (preliminary, irregularity, intra- and intervariable analyses)
@@ -186,24 +185,22 @@ analyzer = Imperfekt(df, id_col="id", clock_col="clock", renderer=None)
 analyzer.intervariable.row_statistics(save_results=False)
 n_empty, pct_empty = analyzer.intervariable.results.rs_empty_statistics
 
-# 2. Is the grid step the measurement rhythm? Bin at the grid step, here 1 minute.
-analyzer.irregularity.dominant_frequency(bin_resolution_seconds=60, save_results=False)
-analyzer.irregularity.results.domf_frequency_summary.select(
-    "dominant_interval_seconds", "adherence_rate"
-)
+# 2. Is the grid step the measurement rhythm? Look at each case's dominant interval.
+summary = imperfekt.summarize(imperfekt.case_metrics(df))
+summary.filter(pl.col("metric").is_in(["interval_dominant_seconds", "interval_adh_rate"]))
 ```
 
 | What you see | What it means | Use |
 |---|---|---|
 | `pct_empty` ≈ 0 | no all-null rows | either; the results are the same |
-| dominant interval = grid step, `adherence_rate` high | the grid is the measurement rhythm and all-null rows interrupt it: block missingness | `intervariable_rows="all"` |
-| dominant interval several grid steps, `adherence_rate` low | the grid is finer than the measurements: resampling artefact | default (`"occasions"`) |
+| dominant interval = grid step, `interval_adh_rate` high | the grid is the measurement rhythm and all-null rows interrupt it: block missingness | `intervariable_rows="all"` |
+| dominant interval several grid steps, `interval_adh_rate` low | the grid is finer than the measurements: resampling artefact | default (`"occasions"`) |
 
 `rs_empty_case_level_statistics` then shows how the all-null rows are spread over the cases:
 blocks often concentrate in a few cases, resampling gaps affect every case. For orientation, on
-the bundled `datasets.block_df()` (5-minute schedule, 18 % all-null rows) the dominant
-interval is 300 s with an adherence of 0.97; on irregular ~5-minute measurements upsampled to
-1 minute (80 % all-null rows) it is 180 s, three grid steps, with an adherence of 0.45. Occasions are defined on the
+the bundled `datasets.block_df()` (5-minute schedule, 18 % all-null rows) the median case has a
+dominant interval of 300 s with an adherence of 0.97; on irregular ~5-minute measurements upsampled to
+1 minute (80 % all-null rows) the dominant interval is several grid steps with a low adherence. Occasions are defined on the
 raw values, so in plausibility mode a row of measured but implausible values still counts.
 A case without any occasion therefore appears in the intravariable results only.
 

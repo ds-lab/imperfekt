@@ -77,15 +77,11 @@ def test_markov_chain_never_missing_column_gives_2x2_with_nan_row():
     assert res["transition_counts"].shape == (2, 2)
 
 
-def test_intravariable_run_builds_summary_with_never_missing_column():
+def test_intravariable_run_markov_with_never_missing_column():
     iv = _intravariable()
     iv.run(save_results=False)
-    summary = iv._build_summary()
-    assert summary is not None
-    row = summary.filter(pl.col("name") == "mc_p_imp_to_obs")
-    assert row.height == 1
-    value = row["always"].item()  # summary is wide (name x variable), values are strings
-    assert value is not None and np.isnan(float(value))
+    tm = iv.results.mc_markov_summary["always"]["transition_matrix"]
+    assert np.isnan(tm[1, 0])  # p_imp_to_obs: undefined, the column is never imperfect
 
 
 def test_gap_returns_bins_are_right_closed(monkeypatch):

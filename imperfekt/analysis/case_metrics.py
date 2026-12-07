@@ -6,6 +6,17 @@ from imperfekt.analysis.irregularity import case as irregularity_case
 from imperfekt.analysis.preliminary import case as preliminary_case
 from imperfekt.analysis.utils import masking
 
+# Descriptive level metrics: they locate a case on a time scale but say nothing about data
+# quality, so stratify and compare_groups leave them out.
+LEVEL_METRICS = frozenset(
+    {
+        "gap_median_seconds",
+        "gap_dominant_seconds",
+        "interval_median_seconds",
+        "interval_dominant_seconds",
+    }
+)
+
 
 def case_metrics(
     df: pl.DataFrame,
@@ -181,4 +192,15 @@ def _to_long(frame: pl.DataFrame, aspect: str, id_col: str, per_variable: bool) 
         variable.cast(pl.String).alias("variable"),
         "metric",
         pl.col("value").cast(pl.Float64),
+    )
+
+
+def write_case_summary(
+    frame: pl.DataFrame, aspect: str, id_col: str, per_variable: bool, path
+) -> None:
+    """Write ``summarize`` of one aspect's wide case-metrics frame to ``path/case_summary.csv``."""
+    from imperfekt.analysis.utils.group_comparison import summarize  # avoids an import cycle
+
+    summarize(_to_long(frame, aspect, id_col, per_variable), id_col=id_col).write_csv(
+        path / "case_summary.csv"
     )

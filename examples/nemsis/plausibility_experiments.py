@@ -88,9 +88,17 @@ for modus in MODI:
     )
     imp.intravariable.column_statistics(save_results=False)
 
-    stats = imp.intravariable.results.cs_overall_statistics
+    stats = imp.intravariable.results.cs_case_level_statistics
     if stats is not None:
-        results.append(stats.select(["column", "indicated_pct"]).rename({"indicated_pct": name}))
+        pct_cols = [c for c in stats.columns if c.endswith("_indicated_pct")]
+        results.append(
+            pl.DataFrame(
+                {
+                    "column": [c.removesuffix("_indicated_pct") for c in pct_cols],
+                    name: [stats[c].mean() for c in pct_cols],
+                }
+            )
+        )
 
 # %%
 comparison = results[0]

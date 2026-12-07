@@ -35,7 +35,6 @@ package Imperfection {
             + case_metrics()
             + run()
             + generate_html_report()
-            + _build_summary()
             + _path()
             + _generate_clock_no_col()
         }
@@ -67,11 +66,9 @@ package Imperfection {
         ' ----------------------------
         class IntravariableResults {
             ..attributes..
-                - cs_overall_statistics: DataFrame
                 - cs_case_level_statistics: DataFrame
                 - gs_gaps_observation_runs: DataFrame
                 - gs_gaps_df: dict<DataFrame>
-                - gs_gap_dominant: dict<DataFrame>
                 - gs_gap_burstiness: dict<DataFrame>
                 - gr_gap_returns: DataFrame
                 - gr_gap_kruskal: dict
@@ -143,7 +140,6 @@ package Imperfection {
             + case_metrics()
             + run()
             + generate_html_report()
-            + _build_summary()
             + _restrict_to_occasions()
             + _path()
             + _generate_clock_no_col()
@@ -174,7 +170,6 @@ package Imperfection {
         ' ----------------------------
         class IntervariableResults {
             .. attributes ..
-            - rs_overall_statistics: pl.DataFrame
             - rs_case_level_statistics: pl.DataFrame
             - rs_empty_statistics: tuple
             - rs_empty_case_level_statistics: pl.DataFrame
@@ -237,14 +232,12 @@ package Imperfection {
             .. operations ..
             + __init__()
             + interval_statistics()
-            + dominant_frequency()
             + burstiness()
             + interval_autocorrelation()
             + case_entropy_adherence()
             + case_metrics()
             + run()
             + _compute_intervals()
-            + _build_summary()
             + _path()
         }
 
@@ -265,9 +258,6 @@ package Imperfection {
         class IrregularityResults {
             .. attributes ..
             - ins_case_statistics: pl.DataFrame
-            - ins_global_statistics: pl.DataFrame
-            - domf_frequency_summary: pl.DataFrame
-            - domf_bin_counts: pl.DataFrame
             - bu_case_burstiness: pl.DataFrame
             - bu_global_burstiness: pl.DataFrame
             - ia_autocorrelation: pl.DataFrame
@@ -281,7 +271,6 @@ package Imperfection {
         class IrregularityPlots {
             .. attributes ..
             - ins_cv_violin
-            - domf_interval_frequency_bar
             - bu_burstiness_violin
             - ia_acf_plot
             .. operations ..
@@ -434,6 +423,7 @@ package Imperfection {
     package group_comparison {
         note as CompareGroupsNote
             compare_groups(case_long, groups) -> (descriptives, results, posthoc)
+            summarize(case_long) -> descriptives of the whole cohort
         end note
     }
     stratification --[hidden]up- Imperfekt

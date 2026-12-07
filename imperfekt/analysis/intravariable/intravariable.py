@@ -1,11 +1,10 @@
 import traceback
-from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 
 import polars as pl
-from scipy.stats import spearmanr
 
+from imperfekt.analysis import case_metrics as case_metrics_module
 from imperfekt.analysis.intravariable import (
     autocorrelation,
     column_statistics,
@@ -43,11 +42,9 @@ class IntravariablePlots:
 class IntravariableResults:
     def __init__(self):
         # Analytical results
-        self.cs_overall_statistics: pl.DataFrame | None = None
         self.cs_case_level_statistics: pl.DataFrame | None = None
         self.gs_gaps_observation_runs: pl.DataFrame | None = None
         self.gs_gaps_df: dict[str, pl.DataFrame] = {}
-        self.gs_gap_dominant: dict[str, pl.DataFrame] = {}
         self.gs_gap_burstiness: dict[str, pl.DataFrame] = {}
         self.gr_gap_returns: pl.DataFrame | None = None
         self.gr_gap_kruskal: dict = {}
@@ -115,6 +112,8 @@ class IntravariableImperfection:
         "indicated_centroid",
         "gap_adh_rate",
         "gap_entropy",
+        "gap_median_seconds",
+        "gap_dominant_seconds",
     ]
 
     def __init__(
@@ -202,8 +201,6 @@ class IntravariableImperfection:
         self.ws_window_location = None
         self.gr_gap_and_return_bins = None
         self.ac_autocorrelation_lags = None
-        self.gs_bin_resolution_seconds = None
-        self.gs_adherence_tolerance = None
 
     def column_statistics(self, threshold: float = 5, save_results: bool = True):
         """Analyzes the completeness of each column in the DataFrame and generate visualizations.
@@ -220,15 +217,6 @@ class IntravariableImperfection:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        self.results.cs_overall_statistics = column_statistics.analyze_column_imperfection(
-            mask_df=self.mask,
-            cols=self.cols,
-            id_col=self.id_col,
-            clock_col=self.clock_col,
-            clock_no_col=self.clock_no_col,
-            save_path=self._path(f"{new_path_level_name}/column_statistics.csv"),
-            save_results=save_results,
-        )
         self.results.cs_case_level_statistics = (
             column_statistics.analyze_column_imperfection_per_id(
                 mask_df=self.mask,
@@ -275,28 +263,17 @@ class IntravariableImperfection:
 
         return self
 
-    def gap_statistics(
-        self,
-        save_results: bool = True,
-        bin_resolution_seconds: float = 60.0,
-        adherence_tolerance: float = 0.5,
-    ):
+    def gap_statistics(self, save_results: bool = True):
         """Analyzes gaps and observation lengths.
 
         Parameters:
             save_results (bool): Whether to save the results to files.
-            bin_resolution_seconds (float): Bin width in seconds for dominant gap length detection.
-            adherence_tolerance (float): Fractional tolerance around the dominant gap for adherence rate.
 
         Returns:
             self: Returns the instance of IntravariableImperfection for method chaining. Updates the following attributes:
                 results.gs_gaps_observation_runs (pl.DataFrame): DataFrame containing gaps and observation lengths.
-                results.gs_gap_dominant (dict): Per-column dominant gap length summary.
                 results.gs_gap_burstiness (dict): Per-column gap burstiness summary.
         """
-        self.gs_bin_resolution_seconds = bin_resolution_seconds
-        self.gs_adherence_tolerance = adherence_tolerance
-
         # Get gap and observation runs (and lengths) for each column, shape: (id_col, variable, count_clock_no, time_length, run_start_clock, run_end_clock)
         self.results.gs_gaps_observation_runs = gap_statistics.analyze_gap_lengths(
             mask_df=self.mask,
@@ -325,11 +302,6 @@ class IntravariableImperfection:
             self.results.gs_gaps_df[c] = gaps_df
             self.results.plots.gs_gap_lengths_violin[c] = gap_length_violin
 
-            self.results.gs_gap_dominant[c] = gap_statistics.compute_gap_dominant_length(
-                gaps_df=gaps_df,
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-            )
             self.results.gs_gap_burstiness[c] = gap_statistics.compute_gap_burstiness(
                 gaps_df=gaps_df,
                 id_col=self.id_col,
@@ -723,6 +695,9 @@ class IntravariableImperfection:
         )
         if save_results and path:
             self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
+            case_metrics_module.write_case_summary(
+                self.results.cm_case_metrics, "intravariable", self.id_col, True, path
+            )
         return self
 
     def run(
@@ -736,14 +711,12 @@ class IntravariableImperfection:
         autocorrelation_lags: int = 20,
     ):
         """
-        Run all analyses in sequence, then write a wide summary CSV
-        (``intravariable_summary.csv``) consolidating key quantified results
-        across all sub-analyses.
+        Run all analyses in sequence.
 
         Parameters:
             save_results (bool): Whether to save the results to files.
             gap_and_return_bins (list | None): Bins for gap and return analysis. E.g., quartiles ([0.25, 0.5, 0.75]), default is 0.125 bins if None.
-            bin_resolution_seconds (float): Bin width for dominant gap length detection.
+            bin_resolution_seconds (float): Bin width for the gap entropy and adherence.
             adherence_tolerance (float): Fractional tolerance for gap adherence rate.
             window_size (timedelta): Size of the temporal window for the analysis of observations around Imperfect values.
             window_location (str): Location of the temporal window ('before', 'after', 'both').
@@ -754,11 +727,7 @@ class IntravariableImperfection:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in column analysis: {e}")
         try:
-            self.gap_statistics(
-                save_results=save_results,
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-            )
+            self.gap_statistics(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in gap analysis: {e}")
@@ -800,188 +769,6 @@ class IntravariableImperfection:
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in case metrics: {e}")
-
-        # --- Final consolidated summary ---
-        try:
-            summary = self._build_summary()
-            if summary is not None:
-                if self.renderer:
-                    pretty_printing.rich_info(
-                        "Intravariable Summary — consolidated quantified results across all analyses."
-                    )
-                    print(summary)
-                if save_results and self.save_path:
-                    self.save_path.mkdir(parents=True, exist_ok=True)
-                    summary.write_csv(self.save_path / "intravariable_summary.csv")
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error building intravariable summary: {e}")
-
-    # ------------------------------------------------------------------
-    # Summary CSV
-    # ------------------------------------------------------------------
-
-    def _build_summary(self) -> pl.DataFrame:
-        """
-        Assemble a wide summary DataFrame: one row per metric, one column per
-        analyzed variable, plus a leading 'name' column.
-
-        Rows (metric names):
-            Column statistics:
-                cs_indicated_count, cs_indicated_pct,
-                cs_entity_pct_mean, cs_entity_pct_std,
-                cs_entity_pct_min, cs_entity_pct_max,
-                cs_n_entities_above_threshold
-            Gap statistics:
-                gs_gap_length_mean_seconds, gs_gap_length_median_seconds,
-                gs_gap_length_min_seconds, gs_gap_length_max_seconds,
-                gs_dominant_gap_seconds, gs_gap_adherence_rate,
-                gs_gap_normalized_entropy, gs_gap_burstiness_coeff
-            Gap returns / KW:
-                gr_kw_statistic, gr_kw_p_value, gr_kw_effect_size,
-                gr_kw_ci_lower, gr_kw_ci_upper
-            Markov chain:
-                mc_p_obs_to_obs, mc_p_obs_to_imp,
-                mc_p_imp_to_obs, mc_p_imp_to_imp,
-                mc_steady_state_observed, mc_steady_state_imperfect
-            Windowed significance / MWU:
-                ws_mwu_u_stat, ws_mwu_p_val, ws_mwu_significance,
-                ws_mwu_p_val_cluster, ws_mwu_significance_cluster,
-                ws_mwu_effect_size,
-                ws_mwu_mean_near_imperfect, ws_mwu_mean_outside
-            Metadata (shared across all columns):
-                meta_bin_resolution_seconds, meta_adherence_tolerance,
-                meta_window_size_seconds, meta_window_location
-
-        Returns:
-            pl.DataFrame with columns ['name', col1, col2, ...], values as strings.
-        """
-        # metric_name -> {col: value}
-        rows: dict[str, dict[str, str | None]] = {}
-
-        def _set(metric: str, col: str, value):
-            rows.setdefault(metric, {})[col] = str(value) if value is not None else None
-
-        # --- Column statistics ---
-        if self.results.cs_overall_statistics is not None:
-            for row in self.results.cs_overall_statistics.to_dicts():
-                c = row["column"]
-                if c not in self.cols:
-                    continue
-                _set("cs_indicated_count", c, row.get("indicated_count"))
-                _set("cs_indicated_pct", c, row.get("indicated_pct"))
-
-        if self.results.cs_case_level_statistics is not None:
-            cs = self.results.cs_case_level_statistics
-            for c in self.cols:
-                pct_col = f"{c}_indicated_pct"
-                thresh_col = next(
-                    (
-                        col
-                        for col in cs.columns
-                        if col.startswith(f"{c}_above_") and col.endswith("_threshold")
-                    ),
-                    None,
-                )
-                if pct_col in cs.columns:
-                    vals = cs[pct_col].drop_nulls()
-                    _set("cs_entity_pct_mean", c, vals.mean() if vals.len() > 0 else None)
-                    _set("cs_entity_pct_std", c, vals.std() if vals.len() > 0 else None)
-                    _set("cs_entity_pct_min", c, vals.min() if vals.len() > 0 else None)
-                    _set("cs_entity_pct_max", c, vals.max() if vals.len() > 0 else None)
-                if thresh_col and thresh_col in cs.columns:
-                    _set("cs_n_entities_above_threshold", c, int(cs[thresh_col].sum()))
-
-        # --- Gap statistics ---
-        if self.results.gs_gaps_df:
-            for c in self.cols:
-                gaps_frame = self.results.gs_gaps_df.get(c)
-                col_gaps = (
-                    gaps_frame["time_length"].drop_nulls()
-                    if gaps_frame is not None
-                    else pl.Series("time_length", [], dtype=pl.Float64)
-                )
-                if col_gaps.len() > 0:
-                    _set("gs_gap_length_mean_seconds", c, col_gaps.mean())
-                    _set("gs_gap_length_median_seconds", c, col_gaps.median())
-                    _set("gs_gap_length_min_seconds", c, col_gaps.min())
-                    _set("gs_gap_length_max_seconds", c, col_gaps.max())
-
-        for c in self.cols:
-            dom = self.results.gs_gap_dominant.get(c)
-            if dom is not None:
-                d = dom.row(0, named=True)
-                _set("gs_dominant_gap_seconds", c, d.get("dominant_gap_seconds"))
-                _set("gs_gap_adherence_rate", c, d.get("gap_adherence_rate"))
-                _set("gs_gap_normalized_entropy", c, d.get("gap_normalized_entropy"))
-            bu = self.results.gs_gap_burstiness.get(c)
-            if bu is not None:
-                b = bu.row(0, named=True)
-                _set("gs_gap_burstiness_coeff", c, b.get("gap_burstiness_coeff"))
-
-        # --- Gap returns / KW ---
-        for c, kw in self.results.gr_gap_kruskal.items():
-            if kw is None:
-                continue
-            _set("gr_kw_statistic", c, kw.get("statistic"))
-            _set("gr_kw_p_value", c, kw.get("p_value"))
-            _set("gr_kw_effect_size", c, kw.get("effect_size"))
-            _set("gr_kw_ci_lower", c, kw.get("ci_lower"))
-            _set("gr_kw_ci_upper", c, kw.get("ci_upper"))
-
-        # --- Markov chain ---
-        for c, mc in self.results.mc_markov_summary.items():
-            if mc is None:
-                continue
-            tm = mc.get("transition_matrix")
-            ss = mc.get("steady_state")
-            if tm is not None:
-                _set("mc_p_obs_to_obs", c, float(tm[0, 0]))
-                _set("mc_p_obs_to_imp", c, float(tm[0, 1]))
-                _set("mc_p_imp_to_obs", c, float(tm[1, 0]))
-                _set("mc_p_imp_to_imp", c, float(tm[1, 1]))
-            if ss is not None:
-                _set("mc_steady_state_observed", c, float(ss[0]))
-                _set("mc_steady_state_imperfect", c, float(ss[1]))
-
-        # --- Windowed significance / MWU ---
-        if self.results.ws_mwu_result is not None and not self.results.ws_mwu_result.is_empty():
-            mwu_df = self.results.ws_mwu_result
-            for row in mwu_df.to_dicts():
-                c = row.get("column")
-                if c not in self.cols:
-                    continue
-                _set("ws_mwu_u_stat", c, row.get("u_stat"))
-                _set("ws_mwu_p_val", c, row.get("p_val"))
-                _set("ws_mwu_significance", c, row.get("significance"))
-                _set("ws_mwu_p_val_cluster", c, row.get("p_val_cluster"))
-                _set("ws_mwu_significance_cluster", c, row.get("significance_cluster"))
-                _set("ws_mwu_effect_size", c, row.get("effect_size"))
-                _set("ws_mwu_mean_near_imperfect", c, row.get("mean_group_1"))
-                _set("ws_mwu_mean_outside", c, row.get("mean_group_2"))
-
-        # --- Metadata (same value broadcast across all columns) ---
-        for metric, value in [
-            ("meta_bin_resolution_seconds", self.gs_bin_resolution_seconds),
-            ("meta_adherence_tolerance", self.gs_adherence_tolerance),
-            (
-                "meta_window_size_seconds",
-                self.ws_window_size.total_seconds() if self.ws_window_size else None,
-            ),
-            ("meta_window_location", self.ws_window_location),
-        ]:
-            for c in self.cols:
-                _set(metric, c, value)
-
-        if len(rows) == 0:
-            return pl.DataFrame()  # empty summary
-
-        names: list[str] = list(rows.keys())
-        data: dict[str, Sequence[str | None]] = {"name": names}
-        for c in self.cols:
-            data[c] = [rows[m].get(c) for m in names]
-
-        return pl.DataFrame(data)
 
     def generate_html_report(
         self, report_path: str = "intravariable_report.html", title: str | None = None
@@ -1087,9 +874,6 @@ if __name__ == "__main__":
     )
 
     intravariable_imperfection.run(save_results=True)
-
-    print("\n=== intravariable_summary.csv ===")
-    print(pl.read_csv("test/intravariable_summary.csv"))
 
     # Generate HTML report
     intravariable_imperfection.generate_html_report("test_report.html")

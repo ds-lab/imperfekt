@@ -4,6 +4,7 @@ import numpy as np
 import polars as pl
 from scipy.stats import spearmanr
 
+from imperfekt.analysis.case_metrics import LEVEL_METRICS
 from imperfekt.analysis.utils import pretty_printing
 
 # Schema of the pairwise correlation table
@@ -352,6 +353,7 @@ def stratify(
     table = case_long.filter(pl.col("aspect") == source)
     if aspect == "intravariable":
         table = table.filter(pl.col("variable") == variable)
+    table = table.filter(~pl.col("metric").is_in(LEVEL_METRICS))
     if table.height == 0:
         raise ValueError(
             f"no rows for aspect {aspect!r}" + (f", variable {variable!r}" if variable else "")

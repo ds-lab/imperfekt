@@ -55,7 +55,7 @@ analyzer.preliminary.run()
 
 Each aspect exposes a `case_metrics()` method producing one row per case (per case × variable
 where the aspect is per-variable). These are the comparable unit of analysis: 19 columns in
-total, split into two kinds.
+total, split into two kinds, plus four descriptive level metrics.
 
 Intravariable metrics are computed on every row. Intervariable metrics are computed on the
 observation occasions (rows with at least one observed value) unless
@@ -77,7 +77,7 @@ all bounded except `interval_cv`:
 |--------|-------|---------|
 | [Intravariable](intravariable/README.md#7-case-level-metrics-case_metrics) | per case × variable | `indicated_pct`, `indicated_centroid`, `gap_adh_rate`, `gap_entropy` |
 | [Intervariable](intervariable/README.md#7-case-level-metrics-case_metrics) | per case | `avg_indicated_pct`, `co_concentration`, `breadth`, `max_pair_overlap`, `pattern_entropy` |
-| [Irregularity](irregularity/README.md#6-case-level-irregularity-metrics-case_metrics) | per case | `interval_cv`, `interval_qcod`, `interval_adh_rate`, `interval_entropy` |
+| [Irregularity](irregularity/README.md#5-case-level-irregularity-metrics-case_metrics) | per case | `interval_cv`, `interval_qcod`, `interval_adh_rate`, `interval_entropy` |
 
 **Observed-value summary measures** — 6 plain descriptive statistics of *the data itself*, in
 each variable's own units (`value_slope` in units per hour). 
@@ -85,6 +85,22 @@ each variable's own units (`value_slope` in units per hour).
 | Aspect | Shape | Metrics |
 |--------|-------|---------|
 | [Preliminary](preliminary/README.md#6-case-level-observed-value-metrics-case_metrics) | per case × variable | `value_mean`, `value_min`, `value_max`, `value_iqr`, `value_slope`, `value_first` |
+
+**Level metrics** — four descriptive time scales per case, not data-quality indices and therefore
+not used by `stratify` or `compare_groups`: `gap_median_seconds`, `gap_dominant_seconds`
+(intravariable) and `interval_median_seconds`, `interval_dominant_seconds` (irregularity). They
+keep the heterogeneity between cases visible, for example a cohort sampled at both 5 and 60 minutes.
+
+### Summary of the cohort
+
+`imperfekt.summarize` describes the whole cohort from the long table: one row per
+(aspect, variable, metric) with n, n_defined, median, quartiles, mean, std, range and whisker ends.
+Every case counts equally, and the values equal the descriptives of the group comparison with one
+group. `case_metrics(save_results=True)` of each aspect writes the same table as `case_summary.csv`.
+
+```python
+summary = imperfekt.summarize(imperfekt.case_metrics(df))
+```
 
 ### Strata
 

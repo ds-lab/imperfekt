@@ -104,7 +104,6 @@ def test_irregularity_gridded_equals_raw(raw, gridded):
     on_grid = imperfekt(gridded).irregularity
     for irr in (on_raw, on_grid):
         irr.case_metrics(save_results=False)
-        irr.dominant_frequency(save_results=False)
         irr.interval_statistics(save_results=False)
 
     # The case without occasions is part of the grid frame only; it has its own row (all null)
@@ -112,10 +111,6 @@ def test_irregularity_gridded_equals_raw(raw, gridded):
     assert_frame_equal(
         sorted_metrics(on_grid.results.cm_case_metrics.filter(pl.col("id") != EMPTY_ID)),
         sorted_metrics(on_raw.results.cm_case_metrics),
-    )
-    assert_frame_equal(on_grid.results.ins_global_statistics, on_raw.results.ins_global_statistics)
-    assert_frame_equal(
-        on_grid.results.domf_frequency_summary, on_raw.results.domf_frequency_summary
     )
     # The grid's 60 s steps must not leak in: the rhythm has variance.
     assert on_grid.results.cm_case_metrics["interval_cv"].drop_nulls().max() > 0

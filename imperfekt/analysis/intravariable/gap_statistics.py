@@ -3,7 +3,6 @@ from pathlib import Path
 import polars as pl
 
 from imperfekt.analysis.irregularity import burstiness as burstiness_module
-from imperfekt.analysis.irregularity import interval_statistics as interval_statistics_module
 from imperfekt.analysis.utils import pretty_printing, visualization_utils
 from imperfekt.analysis.utils.kruskal_wallis import perform_statistical_analysis
 
@@ -298,72 +297,8 @@ def gap_returns(
 
 
 ############################################################
-#        Dominant Gap Length and Gap Burstiness            #
+#                  Gap Burstiness                          #
 ############################################################
-
-
-def compute_gap_dominant_length(
-    gaps_df: pl.DataFrame,
-    bin_resolution_seconds: float = 60.0,
-    adherence_tolerance: float = 0.5,
-) -> pl.DataFrame:
-    """
-    Identify the modal gap length and quantify adherence and entropy.
-
-    Delegates to interval_statistics_module.compute_dominant_frequency() after
-    renaming 'time_length' → 'interval_seconds'. Null gap lengths are dropped.
-
-    Parameters:
-        gaps_df (pl.DataFrame): Rows for a single variable from gs_gaps_observation_runs,
-                                must contain a 'time_length' column (seconds, non-null > 0).
-        bin_resolution_seconds (float): Bin width in seconds for discretising gap lengths.
-        adherence_tolerance (float): Fractional tolerance around the modal bin.
-
-    Returns:
-        pl.DataFrame: Single-row summary with columns:
-            dominant_gap_seconds, dominant_gap_bin, gap_adherence_rate,
-            n_total_gaps, n_adhering_gaps, gap_entropy_bits,
-            gap_normalized_entropy, gap_n_unique_bins,
-            bin_resolution_seconds, adherence_tolerance.
-        Returns None if the input is empty after filtering nulls.
-    """
-    valid = gaps_df.filter(pl.col("time_length").is_not_null()).rename(
-        {"time_length": "interval_seconds"}
-    )
-    if valid.is_empty():
-        return pl.DataFrame(
-            {
-                "dominant_gap_seconds": [None],
-                "dominant_gap_bin": [None],
-                "gap_adherence_rate": [None],
-                "n_total_gaps": [0],
-                "n_adhering_gaps": [0],
-                "gap_entropy_bits": [None],
-                "gap_normalized_entropy": [None],
-                "gap_n_unique_bins": [0],
-                "bin_resolution_seconds": [bin_resolution_seconds],
-                "adherence_tolerance": [adherence_tolerance],
-            }
-        )
-
-    summary, _ = interval_statistics_module.compute_dominant_frequency(
-        delta_t_df=valid,
-        bin_resolution_seconds=bin_resolution_seconds,
-        adherence_tolerance=adherence_tolerance,
-    )
-
-    return summary.rename(
-        {
-            "dominant_interval_seconds": "dominant_gap_seconds",
-            "dominant_interval_bin": "dominant_gap_bin",
-            "adherence_rate": "gap_adherence_rate",
-            "n_total_intervals": "n_total_gaps",
-            "n_adhering_intervals": "n_adhering_gaps",
-            "interval_entropy_bits": "gap_entropy_bits",
-            "normalized_entropy": "gap_normalized_entropy",
-            "n_unique_bins": "gap_n_unique_bins",
-        }
-    )
 
 
 def compute_gap_burstiness(

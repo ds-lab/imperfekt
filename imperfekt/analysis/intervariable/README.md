@@ -67,7 +67,6 @@ IntervariableImperfection
 │   └── generate_html_report()        # Create HTML summary
 │
 └── results: IntervariableResults
-    ├── rs_overall_statistics: pl.DataFrame
     ├── rs_case_level_statistics: pl.DataFrame
     ├── rs_empty_statistics: pl.DataFrame
     ├── mcar_results: pl.DataFrame
@@ -106,7 +105,7 @@ Computes the same metrics grouped by `id_col` to identify cases with unusually h
 
 #### Visualization
 
-- **Histogram**: Distribution of imperfect-variable counts per row
+- **Histogram**: Distribution of the average imperfect-variable percentage per case
 - **Boxplot**: Summary across cases
 
 ---

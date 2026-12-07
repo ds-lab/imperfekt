@@ -110,22 +110,10 @@ class IntravariableHTMLReportGenerator:
 
     def _generate_column_statistics_section(self) -> str:
         """Generates the column statistics section."""
-        if self.analysis.results.cs_overall_statistics is None:
+        if self.analysis.results.cs_case_level_statistics is None:
             return self._generate_empty_section(
                 "📊 Column Statistics", "No column statistics available"
             )
-
-        # Convert DataFrame to HTML
-        try:
-            table_html = self.analysis.results.cs_overall_statistics.to_pandas().to_html(
-                index=False,
-                table_id=None,
-                classes="table",
-                escape=False,
-                float_format="%.4g",
-            )
-        except Exception:
-            table_html = "<p>Unable to display column statistics table</p>"
 
         try:
             case_level_table_html = (
@@ -191,25 +179,12 @@ class IntravariableHTMLReportGenerator:
                     <strong>What this shows:</strong>
                     <p>This section summarizes how often imperfections (e.g., missing values) occur in each column:</p>
                     <ul>
-                        <li> Overall Statistics count the number and percentage of imperfect values per column across the full dataset.</li>
                         <li> Case-Level Statistics describe how imperfections are distributed within individual cases (mean, standard deviation, percentiles, etc.).</li>
                     </ul>
                     <p>The accompanying distribution plots illustrate how imperfections vary across cases.</p>
                 </div>
 
 
-                <div class="subsection">
-                    <div class="subsection-header">
-                        <h3>📋 Overall Statistics</h3>
-                        <span class="subsection-chevron">▼</span>
-                    </div>
-                    <div class="subsection-content">
-
-                        <div class="table-container">
-                            {table_html}
-                        </div>
-                    </div>
-                </div>
                 <div class="subsection">
                     <div class="subsection-header">
                         <h3>📋 Case-Level Statistics</h3>

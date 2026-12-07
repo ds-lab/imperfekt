@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 import polars as pl
 from scipy.stats import shapiro
 
+from imperfekt.analysis import case_metrics as case_metrics_module
 from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.preliminary import case as case_module
 from imperfekt.analysis.utils import pretty_printing, visualization_utils
@@ -440,6 +441,9 @@ class Preliminary:
 
         if save_results and path:
             self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
+            case_metrics_module.write_case_summary(
+                self.results.cm_case_metrics, "preliminary", self.id_col, True, path
+            )
 
         return self
 

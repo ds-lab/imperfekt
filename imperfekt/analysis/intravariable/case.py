@@ -29,6 +29,10 @@ def case_metrics(
                              dominant gap length (inverted: low = more imperfect)
         gap_entropy        : Shannon entropy of the binned gap lengths, normalized by log2 of
                              the number of distinct bins
+        gap_median_seconds : median gap length in seconds (level, descriptive only). Null
+                             without a gap; defined from a single gap on.
+        gap_dominant_seconds : the case's dominant gap length in seconds, the reference of
+                             gap_adh_rate (level, descriptive only). Null where gap_adh_rate is.
 
     A gap is the time between two consecutive observed values of a variable that have at
     least one imperfect row between them. Gap entropy and adherence are null for fewer than
@@ -46,7 +50,7 @@ def case_metrics(
         min_intervals (int): Minimum number of gaps for entropy and adherence.
 
     Returns:
-        pl.DataFrame: One row per (id_col, variable) with the four metric columns.
+        pl.DataFrame: One row per (id_col, variable) with the six metric columns.
     """
     keys = [id_col, "variable"]
     long = mask.unpivot(
@@ -79,6 +83,10 @@ def case_metrics(
         *keys,
         pl.col("adherence_rate").alias("gap_adh_rate"),
         pl.col("normalized_entropy").alias("gap_entropy"),
+        pl.col("dominant_seconds").alias("gap_dominant_seconds"),
+    )
+    median_gap = gaps.group_by(keys).agg(
+        pl.col("time_length").cast(pl.Float64).median().alias("gap_median_seconds")
     )
 
     return (
@@ -87,6 +95,15 @@ def case_metrics(
         .join(pl.DataFrame({"variable": cols}), how="cross")
         .join(burden, on=keys, how="left")
         .join(regularity, on=keys, how="left")
-        .select(*keys, "indicated_pct", "indicated_centroid", "gap_adh_rate", "gap_entropy")
+        .join(median_gap, on=keys, how="left")
+        .select(
+            *keys,
+            "indicated_pct",
+            "indicated_centroid",
+            "gap_adh_rate",
+            "gap_entropy",
+            "gap_median_seconds",
+            "gap_dominant_seconds",
+        )
         .sort(keys)
     )

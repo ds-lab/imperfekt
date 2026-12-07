@@ -2,8 +2,8 @@ import traceback
 from pathlib import Path
 
 import polars as pl
-from scipy.stats import spearmanr
 
+from imperfekt.analysis import case_metrics as case_metrics_module
 from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.irregularity import burstiness as burstiness_module
 from imperfekt.analysis.irregularity import case as case_module
@@ -14,7 +14,6 @@ from imperfekt.analysis.utils import pretty_printing, visualization_utils
 class IrregularityPlots:
     def __init__(self):
         self.ins_cv_violin = None
-        self.domf_interval_frequency_bar = None
         self.bu_burstiness_violin = None
         self.ia_acf_plot = None
 
@@ -23,10 +22,6 @@ class IrregularityResults:
     def __init__(self):
         # Interval statistics
         self.ins_case_statistics: pl.DataFrame | None = None
-        self.ins_global_statistics: pl.DataFrame | None = None
-        # Dominant frequency
-        self.domf_frequency_summary: pl.DataFrame | None = None
-        self.domf_bin_counts: pl.DataFrame | None = None
         # Burstiness
         self.bu_case_burstiness: pl.DataFrame | None = None
         self.bu_global_burstiness: pl.DataFrame | None = None
@@ -49,6 +44,8 @@ class Irregularity:
         "interval_qcod",
         "interval_adh_rate",
         "interval_entropy",
+        "interval_median_seconds",
+        "interval_dominant_seconds",
     ]
 
     def __init__(
@@ -154,7 +151,7 @@ class Irregularity:
 
     def interval_statistics(self, save_results: bool = True) -> "Irregularity":
         """
-        Compute per-case and global summary statistics of inter-observation intervals.
+        Compute per-case summary statistics of inter-observation intervals.
 
         The coefficient of variation (CV = std / mean) per case is the primary
         irregularity score: CV = 0 for a perfectly regular time grid, increasing
@@ -162,7 +159,6 @@ class Irregularity:
 
         Results stored in:
             self.results.ins_case_statistics  — one row per case
-            self.results.ins_global_statistics  — describe()-style global summary
             self.results.plots.ins_cv_violin    — violin plot of per-case CV values
 
         Parameters:
@@ -184,9 +180,6 @@ class Irregularity:
                 delta_t_df, id_col=self.id_col
             )
         )
-        self.results.ins_global_statistics = (
-            interval_statistics_module.compute_global_interval_statistics(delta_t_df)
-        )
 
         if self.renderer:
             pretty_printing.rich_info(
@@ -199,14 +192,9 @@ class Irregularity:
                     interpolation="linear", percentiles=[0.05, 0.25, 0.5, 0.75, 0.95]
                 )
             )
-            pretty_printing.rich_info(
-                "Interval Statistics — Global: pooled summary over all inter-observation intervals."
-            )
-            print(self.results.ins_global_statistics)
 
         if save_results and path:
             self.results.ins_case_statistics.write_csv(path / "case_statistics.csv")
-            self.results.ins_global_statistics.write_csv(path / "global_statistics.csv")
 
         # Violin of CV values across entities (drop entities with NaN CV)
         cv_df = self.results.ins_case_statistics.filter(pl.col("cv").is_not_null())
@@ -222,78 +210,6 @@ class Irregularity:
                 save_results=save_results,
             )
             self.results.plots.ins_cv_violin = cv_violin
-
-        return self
-
-    def dominant_frequency(
-        self,
-        bin_resolution_seconds: float = 60.0,
-        adherence_tolerance: float = 0.5,
-        save_results: bool = True,
-    ) -> "Irregularity":
-        """
-        Identify the modal inter-observation interval and quantify how much of the data
-        adheres to it, along with the Shannon entropy of the interval distribution.
-
-        Adherence rate: fraction of all intervals within
-            [dominant * (1 - tolerance), dominant * (1 + tolerance)].
-        Normalized entropy: 0 = perfectly regular (single interval), 1 = maximally spread.
-
-        Results stored in:
-            self.results.domf_frequency_summary          — single-row summary
-            self.results.domf_bin_counts                 — full frequency table
-            self.results.plots.domf_interval_frequency_bar — bar chart of top bins
-
-        Parameters:
-            bin_resolution_seconds (float): Bin width in seconds for discretizing intervals.
-                                            Default 60.0 (1-minute bins). Adjust for sub-minute data.
-            adherence_tolerance (float): Fractional tolerance around the dominant interval.
-            save_results (bool): Whether to save CSVs and plots to save_path.
-
-        Returns:
-            self: Supports method chaining.
-        """
-        new_path_level_name = "dominant_frequency"
-        path = None
-        if self.save_path and save_results:
-            path = self.save_path / new_path_level_name
-            path.mkdir(parents=True, exist_ok=True)
-
-        delta_t_df = self._compute_intervals()
-
-        self.results.domf_frequency_summary, self.results.domf_bin_counts = (
-            interval_statistics_module.compute_dominant_frequency(
-                delta_t_df,
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-            )
-        )
-
-        if self.renderer:
-            pretty_printing.rich_info(
-                "Dominant Frequency Summary: "
-                "dominant_interval_seconds = most common gap length (the modal rhythm); "
-                "adherence_rate = fraction of intervals within ±tolerance of that mode (1 = consistent schedule); "
-                "normalized_entropy = spread of the interval distribution (0 = all intervals equal, 1 = maximally irregular)."
-            )
-            print(self.results.domf_frequency_summary)
-
-        if save_results and path:
-            self.results.domf_frequency_summary.write_csv(path / "frequency_summary.csv")
-            self.results.domf_bin_counts.write_csv(path / "bin_counts.csv")
-
-        dominant_bin = self.results.domf_frequency_summary["dominant_interval_bin"][0]
-        freq_bar = interval_statistics_module.plot_interval_frequency_bar(
-            bin_counts=self.results.domf_bin_counts,
-            dominant_bin=dominant_bin,
-            library=self.plot_library,
-            renderer=self.renderer,
-            save_path=self._path(f"{new_path_level_name}/interval_frequency_bar.png")
-            if path
-            else None,
-            save_results=save_results,
-        )
-        self.results.plots.domf_interval_frequency_bar = freq_bar
 
         return self
 
@@ -564,85 +480,10 @@ class Irregularity:
         self.results.cm_case_metrics = base.select([self.id_col, *self.CASE_METRIC_COLS])
         if save_results and path:
             self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
+            case_metrics_module.write_case_summary(
+                self.results.cm_case_metrics, "irregularity", self.id_col, False, path
+            )
         return self
-
-    # ------------------------------------------------------------------
-    # Summary CSV
-    # ------------------------------------------------------------------
-
-    def _build_summary(
-        self,
-        bin_resolution_seconds: float,
-        adherence_tolerance: float,
-    ) -> pl.DataFrame | None:
-        """
-        Assemble a single-row summary DataFrame from all completed analyses.
-
-        Columns (all global / cross-case):
-            Interval statistics (pooled):
-                mean_seconds, median_seconds, q25_seconds, q75_seconds,
-                min_seconds, max_seconds
-            Dominant frequency:
-                dominant_interval_seconds, adherence_rate, n_adhering_intervals,
-                n_total_intervals, interval_entropy_bits, normalized_entropy,
-                n_unique_bins
-            Burstiness:
-                burstiness_coeff_global
-            Metadata:
-                bin_resolution_seconds, adherence_tolerance
-
-        Returns:
-            pl.DataFrame: One-row summary, or None if no results are available.
-        """
-        row: dict = {}
-
-        # --- Interval statistics (global describe table) ---
-        if self.results.ins_global_statistics is not None:
-            stats = self.results.ins_global_statistics
-            # describe() returns rows keyed by "statistic" column
-            stat_map = {r["statistic"]: r["interval_seconds"] for r in stats.to_dicts()}
-            for stat_key, col_name in [
-                ("mean", "mean_seconds"),
-                ("50%", "median_seconds"),
-                ("25%", "q25_seconds"),
-                ("75%", "q75_seconds"),
-                ("min", "min_seconds"),
-                ("max", "max_seconds"),
-            ]:
-                row[col_name] = stat_map.get(stat_key)
-
-        # --- Dominant frequency ---
-        if self.results.domf_frequency_summary is not None:
-            domf = self.results.domf_frequency_summary.row(0, named=True)
-            for key in [
-                "dominant_interval_seconds",
-                "adherence_rate",
-                "n_adhering_intervals",
-                "n_total_intervals",
-                "interval_entropy_bits",
-                "normalized_entropy",
-                "n_unique_bins",
-            ]:
-                row[key] = domf.get(key)
-
-        # --- Burstiness (global) ---
-        if self.results.bu_global_burstiness is not None:
-            bu = self.results.bu_global_burstiness.row(0, named=True)
-            row["burstiness_coeff_global"] = bu.get("burstiness_coeff")
-
-        # --- Metadata ---
-        row["bin_resolution_seconds"] = bin_resolution_seconds
-        row["adherence_tolerance"] = adherence_tolerance
-
-        if not row:
-            return None
-
-        return pl.DataFrame(
-            {
-                "name": list(row.keys()),
-                "value": [str(v) if v is not None else None for v in row.values()],
-            }
-        )
 
     def run(
         self,
@@ -653,14 +494,12 @@ class Irregularity:
         autocorrelation_lags: int = 20,
     ) -> "Irregularity":
         """
-        Run all irregularity analyses in sequence, then write a single-row
-        summary CSV (``irregularity_summary.csv``) that consolidates the key
-        quantified results across all sub-analyses.
+        Run all irregularity analyses in sequence.
 
         Parameters:
             save_results (bool): Whether to save results to save_path.
-            bin_resolution_seconds (float): Bin width for dominant_frequency().
-            adherence_tolerance (float): Tolerance for dominant_frequency() adherence rate.
+            bin_resolution_seconds (float): Bin width for entropy and adherence.
+            adherence_tolerance (float): Tolerance for the adherence rate.
             autocorrelation_lags (int): Number of lags for interval_autocorrelation().
 
         Returns:
@@ -671,16 +510,6 @@ class Irregularity:
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in interval_statistics: {e}")
-
-        try:
-            self.dominant_frequency(
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-                save_results=save_results,
-            )
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error in dominant_frequency: {e}")
 
         try:
             self.burstiness(save_results=save_results)
@@ -714,25 +543,6 @@ class Irregularity:
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in case_metrics: {e}")
-
-        # --- Final consolidated summary ---
-        try:
-            summary = self._build_summary(
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-            )
-            if summary is not None:
-                if self.renderer:
-                    pretty_printing.rich_info(
-                        "Irregularity Summary — consolidated quantified results across all analyses."
-                    )
-                    print(summary)
-                if save_results and self.save_path:
-                    self.save_path.mkdir(parents=True, exist_ok=True)
-                    summary.write_csv(self.save_path / "irregularity_summary.csv")
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error building irregularity summary: {e}")
 
         return self
 

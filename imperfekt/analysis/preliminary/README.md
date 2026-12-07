@@ -286,7 +286,7 @@ observation, with `slope_time_unit` ignored.
 | `min_obs_spread` | 2 | Minimum observations for `value_iqr` |
 | `min_obs_slope` | 2 | Minimum observations for `value_slope` |
 | `slope_time_unit` | `"hour"` | Unit of `value_slope`: `"second"`, `"minute"`, `"hour"` or `"day"` |
-| `save_results` | `True` | Write `case_metrics/case_metrics.csv` to `save_path` |
+| `save_results` | `True` | Write `case_metrics/case_metrics.csv` and `case_summary.csv` (`imperfekt.summarize` of the table) to `save_path` |
 
 
 #### Output

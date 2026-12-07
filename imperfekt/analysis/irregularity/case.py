@@ -75,8 +75,12 @@ def case_metrics(
                             Null below ``min_intervals`` intervals.
         interval_entropy  : Shannon entropy of the binned intervals, normalized by log2 of the
                             number of distinct bins. Null below ``min_intervals`` intervals.
+        interval_median_seconds : median interval in seconds (level, descriptive only).
+                            Defined from one interval on.
+        interval_dominant_seconds : the case's dominant interval in seconds, the reference of
+                            interval_adh_rate (level, descriptive only). Null where that is.
 
-    A case with at most one occasion has no interval, so all four metrics are null.
+    A case with at most one occasion has no interval, so all metrics are null.
 
     Parameters:
         df (pl.DataFrame): Frame with the id, clock and value columns.
@@ -90,12 +94,13 @@ def case_metrics(
         min_intervals (int): Minimum number of intervals for entropy and adherence.
 
     Returns:
-        pl.DataFrame: One row per case with id_col and the four metric columns.
+        pl.DataFrame: One row per case with id_col and the six metric columns.
     """
     durations = compute_intervals(df, cols, id_col, clock_col).select(
         id_col, pl.col("interval_seconds").alias("seconds")
     )
     dispersion = case_stats.dispersion(durations, by=[id_col])
+    median = durations.group_by(id_col).agg(pl.col("seconds").median().alias("median_seconds"))
     regularity = case_stats.entropy_adherence(
         durations,
         by=[id_col],
@@ -107,12 +112,15 @@ def case_metrics(
     return (
         cases.join(dispersion, on=id_col, how="left")
         .join(regularity, on=id_col, how="left")
+        .join(median, on=id_col, how="left")
         .select(
             id_col,
             pl.col("cv").alias("interval_cv"),
             pl.col("qcod").alias("interval_qcod"),
             pl.col("adherence_rate").alias("interval_adh_rate"),
             pl.col("normalized_entropy").alias("interval_entropy"),
+            pl.col("median_seconds").alias("interval_median_seconds"),
+            pl.col("dominant_seconds").alias("interval_dominant_seconds"),
         )
         .sort(id_col)
     )

@@ -109,24 +109,8 @@ class IntervariableHTMLReportGenerator:
 
     def _generate_row_statistics_section(self) -> str:
         """Generates the row statistics section."""
-        if self.analysis.results.rs_overall_statistics is None:
+        if self.analysis.results.rs_case_level_statistics is None:
             return self._generate_empty_section("📊 Row Statistics", "No row statistics available")
-
-        # Overall row statistics table
-        try:
-            overall_table_html = (
-                self.analysis.results.rs_overall_statistics.to_pandas()
-                .describe()
-                .to_html(
-                    index=True,
-                    table_id=None,
-                    classes="table",
-                    escape=False,
-                    float_format="%.4g",
-                )
-            )
-        except Exception:
-            overall_table_html = "<p>Unable to display overall row statistics table</p>"
 
         # Case-level row statistics table
         try:
@@ -220,24 +204,11 @@ class IntervariableHTMLReportGenerator:
                     <strong>What this shows:</strong>
                     <p><em>This section describes how complete each row (timestamp) is across all columns.</em></p>
                     <ul>
-                        <li><em>Overall Row Completeness:</em> Descriptive statistics summarize the proportion of complete values per row across the dataset.</li>
                         <li><em>Case-Level Completeness:</em> Distribution of average row completeness per case, showing how data quality varies across individuals.</li>
                     </ul>
                     <p><em>Histograms and boxplots visualize how completeness is distributed across cases.</em></p>
                 </div>
                 {empty_stats_content}
-                <div class="subsection">
-                    <div class="subsection-header">
-                        <h3>📋 Overall Row Completeness Statistics</h3>
-                        <span class="subsection-chevron">▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        <div class="table-container">
-                            {overall_table_html}
-                        </div>
-                    </div>
-                </div>
-
                 <div class="subsection">
                     <div class="subsection-header">
                         <h3>📋 Case-Level Row Completeness Statistics</h3>

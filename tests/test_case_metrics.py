@@ -326,7 +326,10 @@ def test_case_metrics_match_v080_snapshot_except_intended_changes():
     df = datasets.mcar_df(**SNAPSHOT_DF_ARGS)
     cols = [c for c in df.columns if c not in {"id", "clock"}]
     old = _as_dict(pl.read_csv(SNAPSHOT, schema_overrides={"value": pl.Float64}))
-    new = _as_dict(case_metrics(df))
+    from imperfekt.analysis.case_metrics import LEVEL_METRICS
+
+    # Level metrics are new after 0.8.0 and have no snapshot counterpart.
+    new = {k: v for k, v in _as_dict(case_metrics(df)).items() if k[3] not in LEVEL_METRICS}
 
     # Rule (d): rows that did not exist before. In this dataset every case has at least two
     # occasions, so the case sets were already complete and no row may appear or vanish.
@@ -410,3 +413,113 @@ def test_intravariable_case_metrics_without_column_and_gap_statistics():
     assert iv.results.cs_case_level_statistics is None  # column_statistics() was not called
     assert iv.results.gs_gaps_observation_runs is None  # gap_statistics() was not called
     assert plt.get_fignums() == []
+
+
+# --------------------------------------------------------------------------- #
+# 8. Level metrics: descriptive, never an axis or a test subject
+# --------------------------------------------------------------------------- #
+
+
+def test_gap_median_seconds_is_the_median_gap_length():
+    df = pl.concat(
+        [
+            # gaps of 60, 120 and 300 seconds between consecutive observations of "a"
+            _case("gaps", [0, 0.5, 1, 2, 3, 4, 8], a=[1, None, 1, None, 1, None, 1], b=[1.0] * 7),
+            _case("no_gap", [0, 1, 2], a=[1.0] * 3, b=[1.0] * 3),
+        ]
+    )
+    long = case_metrics(df)
+
+    assert _value(long, "gaps", "intravariable", "gap_median_seconds", "a") == pytest.approx(120.0)
+    assert _value(long, "gaps", "intravariable", "gap_median_seconds", "b") is None
+    assert _value(long, "no_gap", "intravariable", "gap_median_seconds", "a") is None
+
+
+def test_interval_median_seconds_is_the_median_interval_between_occasions():
+    df = pl.concat(
+        [
+            _case("many", [0, 1, 3, 8], a=[1.0] * 4, b=[1.0] * 4),  # 60, 120, 300 seconds
+            _case("single", [0, 1, 2], a=[None, 1, None], b=[None, None, None]),
+        ]
+    )
+    long = case_metrics(df)
+
+    assert _value(long, "many", "irregularity", "interval_median_seconds") == pytest.approx(120.0)
+    assert _value(long, "single", "irregularity", "interval_median_seconds") is None
+
+
+def test_level_metrics_constant_and_class_metric_lists():
+    from imperfekt.analysis.case_metrics import LEVEL_METRICS
+
+    gap_levels = {"gap_median_seconds", "gap_dominant_seconds"}
+    interval_levels = {"interval_median_seconds", "interval_dominant_seconds"}
+    assert LEVEL_METRICS == frozenset(gap_levels | interval_levels)
+    assert gap_levels <= set(IntravariableImperfection.CASE_METRIC_COLS)
+    assert interval_levels <= set(Irregularity.CASE_METRIC_COLS)
+
+
+def test_stratify_never_uses_a_level_metric_as_axis():
+    from imperfekt import stratify
+    from imperfekt.analysis.case_metrics import LEVEL_METRICS
+
+    long = case_metrics(datasets.mcar_df(n_cases=40, n_steps=(2, 40), p=0.3, irregular=True, seed=0))
+    variables = sorted(long.filter(pl.col("aspect") == "intravariable")["variable"].unique())
+    calls = [("intervariable", None), ("irregularity", None), ("cross_variable", None)]
+    calls += [("intravariable", v) for v in variables]
+
+    for aspect, variable in calls:
+        kw = {"variable": variable} if variable else {}
+        _, thresholds = stratify(long, aspect, **kw)
+        for axis in (thresholds["axis_x"], thresholds["axis_y"]):
+            assert axis is not None, (aspect, variable)
+            assert not any(axis == m or axis.endswith(f"_{m}") for m in LEVEL_METRICS), axis
+
+
+def test_compare_groups_has_no_rows_for_level_metrics():
+    from imperfekt import compare_groups
+    from imperfekt.analysis.case_metrics import LEVEL_METRICS
+
+    df = datasets.mcar_df(n_cases=30, n_steps=(5, 30), p=0.3, irregular=True, seed=0)
+    ids = sorted(df["id"].unique())
+    groups = pl.DataFrame({"id": ids, "group": [f"g{i % 3}" for i in range(len(ids))]})
+    long = case_metrics(df)
+    assert set(long["metric"]) & LEVEL_METRICS == LEVEL_METRICS  # the metrics exist
+
+    descriptives, results, posthoc = compare_groups(long, groups, n_bootstrap=50)
+
+    for frame in (descriptives, results, posthoc):
+        assert frame.height > 0 or frame is posthoc
+        assert frame.filter(pl.col("metric").is_in(LEVEL_METRICS)).height == 0
+
+
+def test_dominant_seconds_is_the_dominant_bin_and_null_where_adherence_is_null():
+    df = pl.concat(
+        [
+            # gaps of 60, 60 and 300 seconds: dominant 60, median 60
+            _case("g", [0, 0.5, 1, 1.5, 2, 3, 8], a=[1, None, 1, None, 1, None, 1], b=[1.0] * 7),
+            # a tie between 60 and 120 seconds: the longest bin wins
+            _case("tie", [0, 0.5, 1, 2, 3], a=[1, None, 1, None, 1], b=[1.0] * 5),
+            # a single gap: median defined, dominant and adherence null (min_intervals=2)
+            _case("one", [0, 0.5, 1], a=[1, None, 1], b=[1.0] * 3),
+            # intervals of 60, 60, 120 and 300 seconds: dominant 60, median 90
+            _case("i", [0, 1, 2, 4, 9], a=[1.0] * 5, b=[1.0] * 5),
+            # a single interval: median defined, dominant null
+            _case("j", [0, 1], a=[1.0] * 2, b=[1.0] * 2),
+        ]
+    )
+    long = case_metrics(df)
+    gap = lambda id_, m: _value(long, id_, "intravariable", m, "a")  # noqa: E731
+    interval = lambda id_, m: _value(long, id_, "irregularity", m)  # noqa: E731
+
+    assert gap("g", "gap_dominant_seconds") == pytest.approx(60.0)
+    assert gap("g", "gap_median_seconds") == pytest.approx(60.0)
+    assert gap("tie", "gap_dominant_seconds") == pytest.approx(120.0)
+    assert gap("one", "gap_median_seconds") == pytest.approx(60.0)
+    assert gap("one", "gap_dominant_seconds") is None
+    assert gap("one", "gap_adh_rate") is None
+
+    assert interval("i", "interval_dominant_seconds") == pytest.approx(60.0)
+    assert interval("i", "interval_median_seconds") == pytest.approx(90.0)
+    assert interval("j", "interval_median_seconds") == pytest.approx(60.0)
+    assert interval("j", "interval_dominant_seconds") is None
+    assert interval("j", "interval_adh_rate") is None

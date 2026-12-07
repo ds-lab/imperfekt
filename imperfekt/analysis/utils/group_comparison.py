@@ -2,6 +2,7 @@ import numpy as np
 import polars as pl
 import scipy.stats as stats
 
+from imperfekt.analysis.case_metrics import LEVEL_METRICS
 from imperfekt.analysis.utils import pretty_printing
 from imperfekt.analysis.utils.kruskal_wallis import kruskal_wallis_effect_size_ci
 from imperfekt.analysis.utils.statistics_utils import (
@@ -492,6 +493,32 @@ def _group_frames(
     return frames, metric_cols
 
 
+def summarize(case_long: pl.DataFrame, *, id_col: str = "id") -> pl.DataFrame:
+    """
+    Describe the whole cohort: the distribution of every case-level metric over the cases.
+
+    Every case counts equally. The cohort is treated as a single group, so the values are
+    identical to the descriptives of ``compare_groups``: null and NaN are undefined, the
+    quartiles are linear (``np.percentile``).
+
+    Parameters:
+        case_long (pl.DataFrame): Output of ``imperfekt.case_metrics``.
+        id_col (str): Case identifier column.
+
+    Returns:
+        pl.DataFrame: One row per (aspect, variable, metric) with n, n_defined, pct_defined,
+            mean, std, median, q25, q75, min, max, whisker_low and whisker_high.
+    """
+    everyone = case_long.select(id_col).unique().with_columns(pl.lit("all").alias("group"))
+    present = set(case_long["aspect"].unique().to_list())
+    described = []
+    for aspect, facet_col, _ in _ASPECTS:
+        if aspect in present:
+            frames, metric_cols = _group_frames(case_long, everyone, aspect, facet_col, id_col, 1)
+            described.append(describe_groups(frames, metric_cols, facet_col, aspect))
+    return pl.concat(described, how="vertical_relaxed").drop("group")
+
+
 def compare_groups(
     case_long: pl.DataFrame,
     groups: pl.DataFrame,
@@ -542,6 +569,7 @@ def compare_groups(
         if aspect not in present:
             continue
         frames, metric_cols = _group_frames(case_long, groups, aspect, facet_col, id_col, min_cases)
+        metric_cols = [m for m in metric_cols if m not in LEVEL_METRICS]
         if len(frames) < 2:
             pretty_printing.rich_warning(
                 f"Fewer than 2 usable groups for the {aspect} comparison — skipping it."

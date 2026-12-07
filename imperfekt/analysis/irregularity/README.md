@@ -11,11 +11,10 @@ This module provides a suite of analyses for quantifying the **irregularity of t
 3. [Class Structure](#class-structure)
 4. [Analysis Methods](#analysis-methods)
    - [Interval Statistics](#1-interval-statistics-interval_statistics)
-   - [Dominant Frequency](#2-dominant-frequency-dominant_frequency)
-   - [Burstiness](#3-burstiness-burstiness)
-   - [Interval Autocorrelation](#4-interval-autocorrelation-interval_autocorrelation)
-   - [Case Entropy & Adherence](#5-case-entropy--adherence-case_entropy_adherence)
-   - [Case-Level Irregularity Metrics](#6-case-level-irregularity-metrics-case_metrics)
+   - [Burstiness](#2-burstiness-burstiness)
+   - [Interval Autocorrelation](#3-interval-autocorrelation-interval_autocorrelation)
+   - [Case Entropy & Adherence](#4-case-entropy--adherence-case_entropy_adherence)
+   - [Case-Level Irregularity Metrics](#5-case-level-irregularity-metrics-case_metrics)
 5. [Usage Example](#usage-example)
 6. [References](#references)
 
@@ -29,8 +28,8 @@ An observation is a row with at least one non-null value in `cols` (default: eve
 
 It addresses questions such as:
 
-- How variable is the spacing between observations, per case and globally?
-- Is there a dominant observation rhythm, and how closely does the data adhere to it?
+- How variable is the spacing between observations, per case?
+- Is there a dominant observation rhythm per case, and how closely does the case adhere to it?
 - Do observations cluster in bursts (dense periods followed by long gaps)?
 - Are successive gaps correlated — does a long gap tend to be followed by another long gap?
 - How can individual entities be ranked and stratified by their overall irregularity?
@@ -52,8 +51,7 @@ Irregularity
 │   └── renderer: str                 # Plotly renderer (default: "notebook_connected")
 │
 ├── Methods
-│   ├── interval_statistics()         # Per-case and global interval summary statistics
-│   ├── dominant_frequency()          # Modal interval, adherence rate, entropy (global)
+│   ├── interval_statistics()         # Per-case interval summary statistics
 │   ├── burstiness()                  # Burstiness coefficient per case and globally
 │   ├── interval_autocorrelation()    # Autocorrelation of the interval sequence
 │   ├── case_entropy_adherence()    # Per-case Shannon entropy and adherence rate
@@ -62,9 +60,6 @@ Irregularity
 │
 └── results: IrregularityResults
     ├── ins_case_statistics: pl.DataFrame
-    ├── ins_global_statistics: pl.DataFrame
-    ├── domf_frequency_summary: pl.DataFrame
-    ├── domf_bin_counts: pl.DataFrame
     ├── bu_case_burstiness: pl.DataFrame
     ├── bu_global_burstiness: pl.DataFrame
     ├── ia_autocorrelation: pl.DataFrame
@@ -72,7 +67,6 @@ Irregularity
     ├── cm_case_metrics: pl.DataFrame
     └── plots: IrregularityPlots
         ├── ins_cv_violin
-        ├── domf_interval_frequency_bar
         ├── bu_burstiness_violin
         └── ia_acf_plot
 ```
@@ -83,7 +77,7 @@ Irregularity
 
 ### 1. Interval Statistics (`interval_statistics`)
 
-Computes per-case and global summary statistics of inter-observation intervals. The **coefficient of variation (CV)** is the primary irregularity score.
+Computes per-case summary statistics of inter-observation intervals. The **coefficient of variation (CV)** is the primary irregularity score.
 
 
 #### Metrics Computed
@@ -99,8 +93,6 @@ Computes per-case and global summary statistics of inter-observation intervals. 
 | `min_seconds` | Shortest interval |
 | `max_seconds` | Longest interval |
 
-Global statistics are computed over all pooled intervals via `describe()`.
-
 Entities with only one observation (zero intervals after differencing) are preserved in the output with NaN for all statistics.
 
 #### Visualization
@@ -109,55 +101,7 @@ Entities with only one observation (zero intervals after differencing) are prese
 
 ---
 
-### 2. Dominant Frequency (`dominant_frequency`)
-
-Identifies the **modal inter-observation interval** globally and quantifies how consistently the data follows it, along with the overall spread of the interval distribution.
-
-
-#### Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `bin_resolution_seconds` | 60.0 | Bin width for discretizing intervals. Reduce for sub-minute data |
-| `adherence_tolerance` | 0.5 | Fractional tolerance around the mode for adherence rate |
-
-#### Method
-
-1. Discretize intervals: $b_i = \text{round}(\Delta t_i / r)$ where $r$ is `bin_resolution_seconds`
-2. Find the mode bin (highest count) → **dominant interval**
-3. Compute adherence rate and Shannon entropy (see below)
-
-#### Adherence Rate
-
-Fraction of all intervals within
-                  [dominant_interval * (1 - tolerance), dominant_interval * (1 + tolerance)].
-
-Answers "how often does the data follow its own dominant rhythm?"
- — values near 1 indicate a consistent schedule even under small jitter.
-
-#### Shannon Entropy [[1]](#references)
-
-$H_{\text{norm}} \in [0, 1]$: 0 when all intervals fall in a single bin (perfectly regular), 1 when uniformly spread across all bins (maximally irregular). Unlike the adherence rate, entropy captures how chaotic the non-dominant portion of the distribution is.
-
-#### Output
-
-| Field | Description |
-|-------|-------------|
-| `dominant_interval_seconds` | Center of the most frequent bin |
-| `adherence_rate` | Fraction of intervals within the tolerance band around the mode |
-| `n_total_intervals` | Total number of intervals |
-| `n_adhering_intervals` | Count of intervals within the adherence band |
-| `interval_entropy_bits` | Raw Shannon entropy in bits |
-| `normalized_entropy` | Entropy rescaled to [0, 1] |
-| `n_unique_bins` | Number of distinct interval bins observed |
-
-#### Visualization
-
-**Bar chart**: frequency of the top-20 interval bins, with the dominant bin highlighted.
-
----
-
-### 3. Burstiness (`burstiness`)
+### 2. Burstiness (`burstiness`)
 
 Quantifies whether observations cluster in **bursts** — dense periods of activity separated by long gaps.
 
@@ -187,7 +131,7 @@ Global burstiness is computed over all pooled intervals (again entities with few
 
 ---
 
-### 4. Interval Autocorrelation (`interval_autocorrelation`)
+### 3. Interval Autocorrelation (`interval_autocorrelation`)
 
 Tests whether **successive inter-observation gaps are correlated** — i.e., whether a long gap tends to be followed by another long gap (or short by short) $k$ steps later.
 
@@ -214,13 +158,13 @@ Custom implementation (reuses `autocorrelation.acf()` from `intravariable`)
 
 ---
 
-### 5. Case Entropy & Adherence (`case_entropy_adherence`)
+### 4. Case Entropy & Adherence (`case_entropy_adherence`)
 
-Computes **per-case** Shannon entropy and adherence rate — the local-level counterpart to the global `dominant_frequency` analysis.
+Computes **per-case** Shannon entropy and adherence rate — entropy and adherence of each case's own interval distribution.
 
 #### Key design choice: adherence to own dominant
 
-Adherence is measured against each case's **own** dominant interval, not the dataset-wide dominant. A patient with a unique but perfectly consistent 45-minute rhythm scores `adherence_rate = 1.0`. Using the global dominant would conflate dataset-level and case-level irregularity.
+Adherence is measured against each case's **own** dominant interval, not a dataset-wide dominant. A patient with a unique but perfectly consistent 45-minute rhythm scores `adherence_rate = 1.0`. A dataset-wide dominant would conflate dataset-level and case-level irregularity.
 
 #### Parameters
 
@@ -263,9 +207,9 @@ where $\delta_i^* = b_i^* \cdot r$ is the center of case $i$'s own dominant bin 
 
 ---
 
-### 6. Case-Level Irregularity Metrics (`case_metrics`)
+### 5. Case-Level Irregularity Metrics (`case_metrics`)
 
-Computes the four canonical case-level irregularity metrics — one row per case.
+Computes the canonical case-level irregularity metrics — one row per case.
 
 Independent of `interval_statistics()` and `case_entropy_adherence()`; it neither needs nor runs
 them. A case with at most one observation occasion gets a row with null metrics.
@@ -284,6 +228,14 @@ Over the inter-observation intervals $\Delta t$ of a case:
 where $\delta^{*}$ is the case's dominant interval bin, $\epsilon$ the adherence tolerance,
 $K_{\text{interval}}$ the number of distinct interval bins and $p_k$ the empirical frequency of bin $k$.
 
+Two further metrics are descriptive *levels*: they locate a case on the time scale but say
+nothing about data quality, so `stratify` and `compare_groups` do not use them.
+
+| Metric | Description |
+|--------|-------------|
+| `interval_median_seconds` | Median interval of the case in seconds; defined from one interval on |
+| `interval_dominant_seconds` | The case's dominant interval in seconds (the reference of `interval_adh_rate`); null where `interval_adh_rate` is null |
+
 `interval_cv` is the only unbounded metric in the framework; the rank-based comparisons in
 [Group Comparison](../README.md) handle that without transformation.
 
@@ -294,7 +246,7 @@ $K_{\text{interval}}$ the number of distinct interval bins and $p_k$ the empiric
 | `bin_resolution_seconds` | 60.0 | Bin width for entropy/adherence computation |
 | `adherence_tolerance` | 0.5 | Fractional tolerance $\epsilon$ for `interval_adh_rate` |
 | `min_intervals` | 2 | Minimum intervals for entropy/adherence |
-| `save_results` | `True` | Write CSVs to `save_path` |
+| `save_results` | `True` | Write CSVs to `save_path`, including `case_summary.csv` (`imperfekt.summarize` of the table) |
 
 #### Strata
 
@@ -353,7 +305,6 @@ print(analysis.results.ins_case_statistics)  # CV and interval stats per case
 print(analysis.results.bu_case_burstiness)  # Burstiness per case
 print(analysis.results.ea_case_entropy_adherence)  # Entropy and adherence per case
 print(analysis.results.cm_case_metrics)  # Per-case metrics
-print(analysis.results.domf_frequency_summary)  # Global dominant frequency
 print(analysis.results.ia_autocorrelation)  # Global interval autocorrelation
 
 # Run individual analyses and chain
@@ -373,7 +324,7 @@ test_labels, _ = imperfekt.stratify(cm_test, "irregularity", thresholds=threshol
 ## References
 
 1. **Shannon, C. E.** (1948). A mathematical theory of communication. *Bell System Technical Journal*, 27(3), 379–423. https://doi.org/10.1002/j.1538-7305.1948.tb01338.x
-   - Used for: Shannon entropy formula for quantifying spread of the interval distribution (global in `dominant_frequency`, per-case in `case_entropy_adherence`).
+   - Used for: Shannon entropy formula for quantifying spread of the interval distribution (per case in `case_entropy_adherence`).
 
 2. **Goh, K.-I., & Barabási, A.-L.** (2008). Burstiness and memory in complex systems. *EPL (Europhysics Letters)*, 81(4), 48002. https://doi.org/10.1209/0295-5075/81/48002
    - Used for: Burstiness coefficient $B = (\sigma - \mu) / (\sigma + \mu)$.
