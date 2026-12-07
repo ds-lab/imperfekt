@@ -6,7 +6,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 import pytest
 
-from imperfekt import Irregularity, Intervariable, Intravariable, datasets
+from imperfekt import Intervariable, Intravariable, Irregularity, datasets
 
 
 @pytest.fixture(autouse=True)

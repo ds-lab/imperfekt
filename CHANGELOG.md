@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Intravariable.windowed_significance()` no longer overwrites `self.df`, so `gap_returns()` works after it.
+- `little_mcar` drops rows with a null value that is not flagged in the mask (missing values under a plausibility mask) with a warning, instead of failing with a `LinAlgError`.
+- `little_mcar` returns NaN for Cramér's V (one pattern) and for the p-value (no degrees of freedom) instead of dividing by zero.
+
 ## 0.10.0
 
 ### Breaking

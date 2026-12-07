@@ -4,9 +4,9 @@ import numpy as np
 import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
+from test_case_metrics import _case, _sorted, _value
 
 from imperfekt import Imperfekt, Intravariable, case_metrics, datasets, stratify, summarize
-from test_case_metrics import _case, _sorted, _value
 
 EXTENDED = {"gap_cv", "gap_qcod"}
 

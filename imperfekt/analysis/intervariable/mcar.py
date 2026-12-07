@@ -53,6 +53,9 @@ def little_mcar(
         cols (list[str]): The columns to include in the test.
         alpha (float): The significance level for the test.
 
+    Rows where a tested value is null while its mask is not 1 (e.g. missing values under a
+    plausibility mask) have neither a value nor a flag and are dropped with a warning.
+
     Returns:
         dict: Results of the MCAR test.
     """
@@ -66,6 +69,17 @@ def little_mcar(
 
     # Pattern as bitmask
     df = df.join(mask_df, on=[id_col, clock_col], how="inner", suffix="_mask")
+    # Drop rows with a null value that is not flagged: they carry neither a value nor a flag.
+    n_before = df.height
+    df = df.filter(
+        ~pl.any_horizontal(
+            pl.col(c).is_null() & (pl.col(c + "_mask") != 1).fill_null(True) for c in cols
+        )
+    )
+    if n_before > df.height:
+        pretty_printing.rich_warning(
+            f"⚠️ Dropped {n_before - df.height} rows with null values that are not flagged in the mask."
+        )
     for j, c in enumerate(cols):
         df = df.with_columns(
             (pl.when(pl.col(c + "_mask") == 1).then(1 << j).otherwise(0)).alias(f"flag_{j}")
@@ -115,12 +129,17 @@ def little_mcar(
         df_sum += len(observed_cols)
 
     degrees_of_freedom = df_sum - m
-    p_value = 1 - chi2.cdf(test_statistic, degrees_of_freedom)
+    p_value = (
+        1 - chi2.cdf(test_statistic, degrees_of_freedom) if degrees_of_freedom > 0 else float("nan")
+    )
 
     # phi coefficient measuring the strength of association
     phi = (test_statistic / df.height) ** 0.5
     # Cramer's V statistic measuring the strength of association
-    cramers_v = (test_statistic / (df.height * min(num_patterns - 1, m - 1))) ** 0.5
+    cramers_denominator = df.height * min(num_patterns - 1, m - 1)
+    cramers_v = (
+        (test_statistic / cramers_denominator) ** 0.5 if cramers_denominator > 0 else float("nan")
+    )
 
     return {
         "test_statistic": test_statistic,

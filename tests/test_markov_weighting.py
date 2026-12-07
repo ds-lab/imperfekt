@@ -2,7 +2,6 @@
 
 import numpy as np
 import polars as pl
-import pytest
 
 from imperfekt.analysis.intravariable.markov_chain_summary import markov_chain_summary
 

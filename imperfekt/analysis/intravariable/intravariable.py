@@ -460,9 +460,9 @@ class Intravariable(Aspect):
             path.mkdir(parents=True, exist_ok=True)
 
         # Pre-cast the clock column to a consistent timezone-aware type to avoid repeated casting in the loop.
-        self.df = self.df.with_columns(pl.col(self.clock_col).cast(pl.Datetime("ms", "UTC")))
+        df = self.df.with_columns(pl.col(self.clock_col).cast(pl.Datetime("ms", "UTC")))
 
-        numeric_cols = self.df.select(pl.selectors.numeric()).columns
+        numeric_cols = df.select(pl.selectors.numeric()).columns
         mwu_res = {}
         for c in self.cols:
             if c not in numeric_cols:
@@ -472,7 +472,7 @@ class Intravariable(Aspect):
                 continue
 
             around_indicated_df = windowed_significance.extract_values_near_indicated(
-                df=self.df,
+                df=df,
                 mask_df=self.mask,
                 col=c,
                 id_col=self.id_col,
@@ -485,13 +485,13 @@ class Intravariable(Aspect):
                 print(f"No temporal data found for {c} around imperfect values.")
                 continue
 
-            # Cast the extracted dataframe's clock column to match self.df
+            # Cast the extracted dataframe's clock column to match the cast frame
             self.results.ws_observations_around_indicated[c] = around_indicated_df.with_columns(
                 pl.col(self.clock_col).cast(pl.Datetime("ms", "UTC"))
             )
 
             # Use an anti-join to find the remaining rows efficiently.
-            remaining_df = self.df.join(
+            remaining_df = df.join(
                 self.results.ws_observations_around_indicated[c],
                 on=[self.id_col, self.clock_col],
                 how="anti",

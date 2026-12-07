@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import polars as pl
 import pytest
 
-from imperfekt import Irregularity, Intravariable, datasets
+from imperfekt import Intravariable, Irregularity, datasets
 
 
 @pytest.fixture(autouse=True)
