@@ -466,6 +466,7 @@ class IntravariableHTMLReportGenerator:
                     <li>If significant, post hoc pairwise tests identify which gap lengths differ.</li>
                     <li>Boxplots visualize the distribution of these returns, highlighting differences across gap lengths.</li>
                     <li>Predefined bins: {self.analysis.gr_gap_and_return_bins} (if None, quantiles [0.0, 0.125, …, 1.0] are used).</li>
+                    <li><em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
                 </ul>
                 </div>
 

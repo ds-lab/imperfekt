@@ -214,6 +214,8 @@ def gap_returns(
         bins (list): List of bin edges for categorizing gap lengths. If None, 0.125 quantiles will be used as bins.
         renderer (str): Renderer for visualizations, default is "browser".
 
+    Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
     Returns:
         pl.DataFrame: Summary DataFrame with mean and standard deviation of return values,
                       and count of spans for each gap bin.

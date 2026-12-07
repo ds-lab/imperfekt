@@ -56,6 +56,8 @@ def little_mcar(
     Rows where a tested value is null while its mask is not 1 (e.g. missing values under a
     plausibility mask) have neither a value nor a flag and are dropped with a warning.
 
+    Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
     Returns:
         dict: Results of the MCAR test.
     """

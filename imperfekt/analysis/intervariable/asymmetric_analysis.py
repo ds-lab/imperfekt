@@ -222,6 +222,8 @@ def asymmetric_missing_observation_lagged_correlation(
         clock_no_col (str): Time ordering column.
         max_lag (int): Maximum lag (both positive and negative) to compute.
 
+    Exploratory: differences between cases shift all lags alike, so read the shape across lags rather than the absolute value.
+
     Returns:
         pl.DataFrame: DataFrame with columns 'lag' and 'crosscorr' indicating the lag and corresponding rank biserial correlation.
     """

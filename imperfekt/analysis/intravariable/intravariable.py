@@ -281,6 +281,8 @@ class Intravariable(Aspect):
             save_results (bool): Whether to save the results to files.
             gap_and_return_bins (list | None): Bins for gap and return analysis. E.g., quartiles ([0.25, 0.5, 0.75]), default is 0.125 bins if None.
 
+        Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
         Returns:
             self: Returns the instance of Intravariable for method chaining.
         """

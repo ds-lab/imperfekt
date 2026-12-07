@@ -353,6 +353,8 @@ class Intervariable(Aspect):
         Parameters:
             save_results (bool): Whether to save the results to files. Defaults to True.
 
+        Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
         Returns:
             pl.DataFrame: A DataFrame containing the results of Little's MCAR test.
         """
@@ -416,6 +418,8 @@ class Intervariable(Aspect):
             save_results (bool): Whether to save the results to files. Defaults to True.
             impute_strategy (str): The imputation strategy to use. Defaults to "mean". Options are: zero, mean, median, ffill_within_id.
             standardize (bool): Whether to standardize the data. Defaults to True.
+        Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
         Returns:
             self: Returns the instance of Intervariable for method chaining.
         """
@@ -465,6 +469,8 @@ class Intervariable(Aspect):
         additionally computed on every row and stored in ``results.sc_row_set_sensitivity``
         (see the ``rows`` parameter for why). A warning is shown if phi differs by 0.1 or
         more for any pair.
+
+        Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
 
         Returns:
             self: Returns the instance of Intervariable for method chaining.
@@ -721,6 +727,8 @@ class Intervariable(Aspect):
         Parameters:
             save_results (bool): Whether to save the results to files. Defaults to True.
             max_lag (int): The maximum lag to consider for cross-correlation. Defaults to 10.
+
+        Exploratory: differences between cases shift all lags alike, so read the shape across lags rather than the absolute value.
 
         Returns:
             self: Returns the instance of Intervariable for method chaining.

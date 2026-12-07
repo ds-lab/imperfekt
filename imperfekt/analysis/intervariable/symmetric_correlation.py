@@ -30,6 +30,8 @@ def chi2_intervariable_imperfection_statistics(
         col_i (str): The first column name to check for imperfection.
         col_j (str): The second column name to check for imperfection.
 
+    Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
     Returns:
         dict: A dictionary containing the chi-squared statistic, p-value, degrees of freedom, observed counts, expected counts, and Cramér's V statistic.
             - chi2: The chi-squared statistic.

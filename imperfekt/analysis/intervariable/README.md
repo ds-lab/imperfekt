@@ -154,6 +154,8 @@ Where $F_{\chi^2}$ is the cumulative distribution function of the chi-squared di
 
 > **Caution**: A non-significant result does not prove MCAR — it only means there is insufficient evidence to reject it. The test has limited power with small samples or few patterns.
 
+> **Exploratory**: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
 #### Effect Size Measures
 
 These are **adapted effect sizes** for Little's MCAR test (not classical contingency table measures):
@@ -212,6 +214,8 @@ Where $\ell$ denotes the log-likelihood. Under MAR, the LRT follows a chi-square
 - **Positive `coef_lag1_mnar`**: Higher previous values predict more imperfection.
 - **Negative `coef_lag1_mnar`**: Lower previous values predict more imperfection.
 
+> **Exploratory**: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
 ---
 
 ### 4. Symmetric Correlation (`symmetric_correlation`)
@@ -250,6 +254,8 @@ Computes **Pearson correlation** between binary imperfection indicators using `p
 #### B. Chi-Squared Test for Independence
 
 Tests whether imperfection in two variables is **statistically independent** using `scipy.stats.chi2_contingency` on a 2×2 contingency table.
+
+> **Exploratory**: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
 
 ##### Test Statistic
 
@@ -346,6 +352,8 @@ r_{rb}(k) = \text{RankBiserial}(M_X(t), Y(t+k))
 $$
 
 This answers: "When $X$ is imperfect at time $t$, what were the values of $Y$ at time $t \pm k$?"
+
+> **Exploratory**: differences between cases shift all lags alike, so read the shape across lags rather than the absolute value.
 
 ---
 

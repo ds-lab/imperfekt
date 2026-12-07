@@ -134,6 +134,8 @@ Investigates whether values **after gaps** differ systematically from values aft
 1. **Binning**: Gap lengths are divided into quantile-based bins (default: 8 bins at 0.125 quantile intervals)
 2. **Kruskal-Wallis Test**: Non-parametric test comparing return values across gap-length bins
 
+> **Exploratory**: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
 ##### Kruskal-Wallis H-Statistic
 
 $$

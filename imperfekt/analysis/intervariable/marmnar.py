@@ -144,6 +144,8 @@ def temporal_mar_mnar_test(
          save_path (str | Path | None): Directory to save plots. If None, plots are not saved.
          save_results (bool): Whether to save results to disk in save_path. If False, results are only returned as a DataFrame.
          renderer (str | None): If set, the missingness-vs-lag plots are shown; otherwise they are only saved (if requested) and closed.
+    Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
     Returns:
        polars.DataFrame: Results of the MAR/MNAR test
     """

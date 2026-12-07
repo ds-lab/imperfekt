@@ -335,6 +335,7 @@ class IntervariableHTMLReportGenerator:
                     <p><em>This test evaluates whether data are “Missing Completely At Random” (MCAR).</em></p>
                     <ul>
                         <li>A significant result (p &lt; α) suggests that missingness is NOT completely at random.</li>
+                        <li><em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
                         <li>Pattern table and upset plot show how imperfection patterns are distributed across variables.</li>
                     </ul>
                 </div>
@@ -461,6 +462,7 @@ class IntervariableHTMLReportGenerator:
                         <li><em>MAR model:</em> Uses predictors from other variables and severity indicators.</li>
                         <li><em>MNAR model:</em> Adds the lagged value of the same variable to detect systematic missingness tied to its own past values.</li>
                         <li>A Likelihood Ratio Test compares the two models to evaluate whether missingness follows MAR or MNAR patterns.</li>
+                        <li><em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
                     </ul>
                 </div>
 
@@ -489,7 +491,7 @@ class IntervariableHTMLReportGenerator:
                 <p>Symmetric correlation asks whether missingness in variable A is associated with missingness in variable B, treating both sides equally.</p>
                 <ol>
                     <li>A Pearson correlation test assesses the strength and direction of relationships between imperfections of variables, visualized in a heatmap.</li>
-                    <li>Chi-squared tests check for independence between missingness in pairs of variables.</li>
+                    <li>Chi-squared tests check for independence between missingness in pairs of variables. <em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
                     <ul><li>Cramér’s V measures association strength:
                     <ul>
                         <li>0.00: Negligible</li>
