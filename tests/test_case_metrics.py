@@ -14,8 +14,8 @@ from polars.testing import assert_frame_equal
 
 from imperfekt import (
     Imperfekt,
-    IntervariableImperfection,
-    IntravariableImperfection,
+    Intervariable,
+    Intravariable,
     Irregularity,
     Preliminary,
     case_metrics,
@@ -24,8 +24,8 @@ from imperfekt import (
 
 ASPECT_CLASSES = {
     "preliminary": Preliminary,
-    "intravariable": IntravariableImperfection,
-    "intervariable": IntervariableImperfection,
+    "intravariable": Intravariable,
+    "intervariable": Intervariable,
     "irregularity": Irregularity,
 }
 PER_VARIABLE_ASPECTS = {"preliminary", "intravariable"}
@@ -124,7 +124,7 @@ def test_every_case_appears_in_every_aspect_with_null_where_undefined():
         for var in ("a", "b"):
             for metric in ("gap_entropy", "gap_adh_rate"):
                 assert _value(long, id_, "intravariable", metric, var) is None
-    for metric in IntervariableImperfection.CASE_METRIC_COLS:
+    for metric in Intervariable.CASE_METRIC_COLS:
         assert _value(long, "none", "intervariable", metric) is None
     for var in ("a", "b"):
         for metric in Preliminary.CASE_METRIC_COLS:
@@ -393,24 +393,22 @@ def _small_df() -> pl.DataFrame:
 
 
 def test_intervariable_case_metrics_without_row_statistics():
-    iv = IntervariableImperfection(df=_small_df(), save_path=None, renderer=None)
+    iv = Intervariable(df=_small_df(), save_path=None, renderer=None)
     plt.close("all")
 
     iv.case_metrics(save_results=False)
 
     assert iv.results.cm_case_metrics is not None and iv.results.cm_case_metrics.height > 0
-    assert iv.results.rs_case_level_statistics is None  # row_statistics() was not called
     assert plt.get_fignums() == []
 
 
 def test_intravariable_case_metrics_without_column_and_gap_statistics():
-    iv = IntravariableImperfection(df=_small_df(), save_path=None, renderer=None)
+    iv = Intravariable(df=_small_df(), save_path=None, renderer=None)
     plt.close("all")
 
     iv.case_metrics(save_results=False)
 
     assert iv.results.cm_case_metrics is not None and iv.results.cm_case_metrics.height > 0
-    assert iv.results.cs_case_level_statistics is None  # column_statistics() was not called
     assert iv.results.gs_gaps_observation_runs is None  # gap_statistics() was not called
     assert plt.get_fignums() == []
 
@@ -454,7 +452,7 @@ def test_level_metrics_constant_and_class_metric_lists():
     gap_levels = {"gap_median_seconds", "gap_dominant_seconds"}
     interval_levels = {"interval_median_seconds", "interval_dominant_seconds"}
     assert LEVEL_METRICS == frozenset(gap_levels | interval_levels)
-    assert gap_levels <= set(IntravariableImperfection.CASE_METRIC_COLS)
+    assert gap_levels <= set(Intravariable.CASE_METRIC_COLS)
     assert interval_levels <= set(Irregularity.CASE_METRIC_COLS)
 
 

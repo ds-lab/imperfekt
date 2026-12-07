@@ -15,7 +15,7 @@ SAVE_RESULTS = True
 vitals_df = pl.read_parquet(data_path / "vitals.parquet")
 print(vitals_df.sample(5))
 
-intervariable = intervariable.IntervariableImperfection(
+intervariable = intervariable.Intervariable(
     df=vitals_df,
     id_col="id",
     clock_col="clock",

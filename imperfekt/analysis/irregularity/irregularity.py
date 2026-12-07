@@ -3,11 +3,10 @@ from pathlib import Path
 
 import polars as pl
 
-from imperfekt.analysis import case_metrics as case_metrics_module
+from imperfekt.analysis.aspect import Aspect
 from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.irregularity import burstiness as burstiness_module
 from imperfekt.analysis.irregularity import case as case_module
-from imperfekt.analysis.irregularity import interval_statistics as interval_statistics_module
 from imperfekt.analysis.utils import pretty_printing, visualization_utils
 
 
@@ -20,23 +19,22 @@ class IrregularityPlots:
 
 class IrregularityResults:
     def __init__(self):
-        # Interval statistics
-        self.ins_case_statistics: pl.DataFrame | None = None
         # Burstiness
         self.bu_case_burstiness: pl.DataFrame | None = None
         self.bu_global_burstiness: pl.DataFrame | None = None
         # Interval autocorrelation
         self.ia_autocorrelation: pl.DataFrame | None = None
-        # Case entropy and adherence
-        self.ea_case_entropy_adherence: pl.DataFrame | None = None
         # Case-level irregularity metrics, one row per case
         self.cm_case_metrics: pl.DataFrame | None = None
         # Plots
         self.plots = IrregularityPlots()
 
 
-class Irregularity:
+class Irregularity(Aspect):
     # --- Class-level configuration ---------------------------------------------
+
+    ASPECT = "irregularity"
+    PER_VARIABLE = False
 
     # Canonical case-level irregularity metrics, one row per case.
     CASE_METRIC_COLS: list[str] = [
@@ -53,6 +51,7 @@ class Irregularity:
         df: pl.DataFrame,
         id_col: str = "id",
         clock_col: str = "clock",
+        clock_no_col: str = "clock_no",
         cols: list | None = None,
         save_path: Path | None = None,
         plot_library: str = "matplotlib",
@@ -72,37 +71,23 @@ class Irregularity:
             id_col (str): The column representing unique identifiers.
             clock_col (str): The column representing time or clock. May be a Datetime
                              column or a numeric column (integer/float representing seconds).
+            clock_no_col (str): The integer time-ordering column; generated if missing.
             cols (list | None): The observed value columns that define an occasion. If None,
-                                all columns except id_col and clock_col are used.
+                                all columns except id_col, clock_col and clock_no_col are used.
             save_path (Path | None): Path to save results. If None, results will not be saved.
             plot_library (str): The plotting library to use ('matplotlib' or 'plotly').
             renderer (str): The renderer for Plotly visualizations.
         """
-        if not renderer and not save_path:
-            pretty_printing.rich_warning(
-                "⚠️ No renderer or save_path provided. "
-                "Visualizations will not be displayed or saved."
-            )
-        # Dataframe that will be analyzed
-        self.df: pl.DataFrame = (
-            df if isinstance(df, pl.DataFrame) else pl.DataFrame(df)
-        )  # if pandas DataFrame is passed, convert to Polars
-        # Relevant columns for the analysis
-        self.id_col = id_col
-        self.clock_col = clock_col
-        self.cols = cols or [c for c in self.df.columns if c not in {id_col, clock_col}]
-
-        # Result persistence
-        self.save_path = save_path
-
-        # Plotting library
-        if plot_library not in ["matplotlib", "plotly"]:
-            raise ValueError(
-                f"Unsupported plot library: {plot_library}. Supported libraries: 'matplotlib', 'plotly'."
-            )
-        self.plot_library = plot_library
-        # Plotly rendering
-        self.renderer = renderer
+        super().__init__(
+            df=df,
+            id_col=id_col,
+            clock_col=clock_col,
+            clock_no_col=clock_no_col,
+            cols=cols,
+            save_path=save_path,
+            plot_library=plot_library,
+            renderer=renderer,
+        )
 
         # Results
         self.results = IrregularityResults()
@@ -135,15 +120,9 @@ class Irregularity:
         """
         if self._delta_t_df is None:
             self._delta_t_df = case_module.compute_intervals(
-                self.df, self.cols, self.id_col, self.clock_col
+                self.df.drop(self.clock_no_col), self.cols, self.id_col, self.clock_col
             )
         return self._delta_t_df
-
-    def _path(self, subpath: str) -> Path | None:
-        """Generates a full path for saving results."""
-        if self.save_path:
-            return self.save_path / subpath
-        return None
 
     # ------------------------------------------------------------------
     # Analysis methods
@@ -151,18 +130,19 @@ class Irregularity:
 
     def interval_statistics(self, save_results: bool = True) -> "Irregularity":
         """
-        Compute per-case summary statistics of inter-observation intervals.
+        Plot the distribution of the per-case interval coefficient of variation.
 
         The coefficient of variation (CV = std / mean) per case is the primary
         irregularity score: CV = 0 for a perfectly regular time grid, increasing
-        values indicate increasing irregularity.
+        values indicate increasing irregularity. The values are the ``interval_cv`` column
+        of ``results.cm_case_metrics``, which is computed here (without saving) if
+        case_metrics() has not run yet.
 
         Results stored in:
-            self.results.ins_case_statistics  — one row per case
             self.results.plots.ins_cv_violin    — violin plot of per-case CV values
 
         Parameters:
-            save_results (bool): Whether to save CSVs and plots to save_path.
+            save_results (bool): Whether to save the plot to save_path.
 
         Returns:
             self: Supports method chaining.
@@ -173,35 +153,15 @@ class Irregularity:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        delta_t_df = self._compute_intervals()
+        if self.results.cm_case_metrics is None:
+            self.case_metrics(save_results=False)
 
-        self.results.ins_case_statistics = (
-            interval_statistics_module.compute_case_interval_statistics(
-                delta_t_df, id_col=self.id_col
-            )
-        )
-
-        if self.renderer:
-            pretty_printing.rich_info(
-                "Interval Statistics — Case Level:"
-                "cv = std/mean per case (0 = perfectly regular, higher = more irregular); "
-                "iqr = spread of interval lengths."
-            )
-            print(
-                self.results.ins_case_statistics.describe(
-                    interpolation="linear", percentiles=[0.05, 0.25, 0.5, 0.75, 0.95]
-                )
-            )
-
-        if save_results and path:
-            self.results.ins_case_statistics.write_csv(path / "case_statistics.csv")
-
-        # Violin of CV values across entities (drop entities with NaN CV)
-        cv_df = self.results.ins_case_statistics.filter(pl.col("cv").is_not_null())
+        # Violin of CV values across cases (drop cases without a CV)
+        cv_df = self.results.cm_case_metrics.filter(pl.col("interval_cv").is_not_null())
         if cv_df.height > 0:
             cv_violin = visualization_utils.plot_violin(
                 cv_df,
-                y="cv",
+                y="interval_cv",
                 title="Per-Case Coefficient of Variation of Inter-Observation Intervals",
                 yaxis_title="CV (std / mean)",
                 library=self.plot_library,
@@ -215,16 +175,19 @@ class Irregularity:
 
     def burstiness(self, save_results: bool = True) -> "Irregularity":
         """
-        Compute the burstiness coefficient B per case and globally.
+        Compute the burstiness coefficient B per case and summarize it over the cases.
 
-        B = (std - mean) / (std + mean)  [Goh & Barabasi, 2008]
+        Not part of run(); call it explicitly. B = (std - mean) / (std + mean)
+        [Goh & Barabasi, 2008], equivalently B = (CV - 1) / (CV + 1) with CV = std / mean,
+        so it carries no information beyond the interval CV in case_metrics().
         Range [-1, 1]: B = -1 perfectly regular, B = 0 Poisson, B > 0 bursty.
 
         Entities with fewer than 3 intervals receive NaN for burstiness_coeff.
 
         Results stored in:
             self.results.bu_case_burstiness    — one row per case
-            self.results.bu_global_burstiness    — single-row global summary
+            self.results.bu_global_burstiness    — one row: n_cases, median and mean of B over
+                                                   the cases with at least 3 intervals
             self.results.plots.bu_burstiness_violin — violin of case B values
 
         Parameters:
@@ -245,7 +208,7 @@ class Irregularity:
             delta_t_df, id_col=self.id_col
         )
         self.results.bu_global_burstiness = burstiness_module.compute_global_burstiness(
-            delta_t_df, id_col=self.id_col
+            self.results.bu_case_burstiness
         )
 
         if self.renderer:
@@ -258,7 +221,7 @@ class Irregularity:
                 )
             )
             pretty_printing.rich_info(
-                "Burstiness — Global (B=1: bursty, B=-1: perfectly periodic):"
+                "Burstiness — Over cases (B=1: bursty, B=-1: perfectly periodic):"
             )
             print(self.results.bu_global_burstiness)
 
@@ -354,68 +317,6 @@ class Irregularity:
 
         return self
 
-    def case_entropy_adherence(
-        self,
-        bin_resolution_seconds: float = 60.0,
-        adherence_tolerance: float = 0.5,
-        min_intervals: int = 2,
-        save_results: bool = True,
-    ) -> "Irregularity":
-        """
-        Compute per-case Shannon entropy and adherence rate of the interval distribution.
-
-        Entropy measures how spread out each case's own interval lengths are (0 = all
-        intervals in one bin = perfectly regular; 1 = maximally spread = maximally irregular).
-
-        Adherence measures how consistently each case follows *its own* dominant interval
-        rhythm — not the dataset-wide dominant. A patient with a unique but perfectly
-        consistent rhythm scores adherence = 1.0.
-
-        Results stored in:
-            self.results.ea_case_entropy_adherence  — one row per case
-
-        Parameters:
-            bin_resolution_seconds (float): Bin width in seconds for discretizing intervals.
-            adherence_tolerance (float): Fractional tolerance around each case's own dominant
-                                         interval. E.g. 0.5 means within [dominant*0.5, dominant*1.5].
-            min_intervals (int): Minimum intervals required to compute metrics. Entities below
-                                 this threshold receive NaN. Default 2.
-            save_results (bool): Whether to save CSV to save_path.
-
-        Returns:
-            self: Supports method chaining.
-        """
-        new_path_level_name = "case_entropy_adherence"
-        path = None
-        if self.save_path and save_results:
-            path = self.save_path / new_path_level_name
-            path.mkdir(parents=True, exist_ok=True)
-
-        delta_t_df = self._compute_intervals()
-
-        self.results.ea_case_entropy_adherence = (
-            interval_statistics_module.compute_case_interval_entropy_adherence(
-                delta_t_df,
-                id_col=self.id_col,
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-                min_intervals=min_intervals,
-            )
-        )
-
-        if self.renderer:
-            pretty_printing.rich_info(
-                "Case Entropy & Adherence:"
-                "normalized_entropy = 0 (all intervals in one bin = regular) → 1 (maximally spread = irregular); "
-                "adherence_rate = fraction of intervals near each case's own dominant rhythm."
-            )
-            print(self.results.ea_case_entropy_adherence.describe(interpolation="linear"))
-
-        if save_results and path:
-            self.results.ea_case_entropy_adherence.write_csv(path / "case_entropy_adherence.csv")
-
-        return self
-
     def case_metrics(
         self,
         bin_resolution_seconds: float = 60.0,
@@ -444,9 +345,8 @@ class Irregularity:
         Strata are not part of this method: pass ``imperfekt.case_metrics`` output to
         ``imperfekt.stratify``.
 
-        Computed by irregularity.case.case_metrics() on this object's frame; neither
-        interval_statistics() nor case_entropy_adherence() has to run first. Every case of the
-        frame gets a row; cases with at most one observation occasion have null metrics.
+        Computed by irregularity.case.case_metrics() on this object's frame;
+        interval_statistics() does not have to run first. Every case of the frame gets a row; cases with at most one observation occasion have null metrics.
 
         Results stored in:
             self.results.cm_case_metrics — one row per case
@@ -460,12 +360,6 @@ class Irregularity:
         Returns:
             self: Supports method chaining.
         """
-        new_path_level_name = "case_metrics"
-        path = None
-        if self.save_path and save_results:
-            path = self.save_path / new_path_level_name
-            path.mkdir(parents=True, exist_ok=True)
-
         base = case_module.case_metrics(
             df=self.df,
             cols=self.cols,
@@ -477,12 +371,7 @@ class Irregularity:
             min_intervals=min_intervals,
         )
 
-        self.results.cm_case_metrics = base.select([self.id_col, *self.CASE_METRIC_COLS])
-        if save_results and path:
-            self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
-            case_metrics_module.write_case_summary(
-                self.results.cm_case_metrics, "irregularity", self.id_col, False, path
-            )
+        self._store_case_metrics(base.select([self.id_col, *self.CASE_METRIC_COLS]), save_results)
         return self
 
     def run(
@@ -506,34 +395,6 @@ class Irregularity:
             self: Supports method chaining.
         """
         try:
-            self.interval_statistics(save_results=save_results)
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error in interval_statistics: {e}")
-
-        try:
-            self.burstiness(save_results=save_results)
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error in burstiness: {e}")
-
-        try:
-            self.interval_autocorrelation(lags=autocorrelation_lags, save_results=save_results)
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error in interval_autocorrelation: {e}")
-
-        try:
-            self.case_entropy_adherence(
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-                save_results=save_results,
-            )
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error in case_entropy_adherence: {e}")
-
-        try:
             self.case_metrics(
                 bin_resolution_seconds=bin_resolution_seconds,
                 adherence_tolerance=adherence_tolerance,
@@ -543,6 +404,18 @@ class Irregularity:
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in case_metrics: {e}")
+
+        try:
+            self.interval_statistics(save_results=save_results)
+        except Exception as e:
+            print(traceback.format_exc())
+            pretty_printing.rich_error(f"Error in interval_statistics: {e}")
+
+        try:
+            self.interval_autocorrelation(lags=autocorrelation_lags, save_results=save_results)
+        except Exception as e:
+            print(traceback.format_exc())
+            pretty_printing.rich_error(f"Error in interval_autocorrelation: {e}")
 
         return self
 

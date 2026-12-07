@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 
 from imperfekt import Imperfekt, datasets
-from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
+from imperfekt.analysis.intravariable.intravariable import Intravariable
 from imperfekt.analysis.preliminary.preliminary import Preliminary
 
 
@@ -61,7 +61,7 @@ def test_no_deprecation_warnings_in_shapiro_wilk():
 
 def test_no_deprecation_warnings_in_windowed_significance():
     df = datasets.mcar_df(n_cases=15, n_steps=(20, 30), p=0.2, seed=0)
-    iv = IntravariableImperfection(df, renderer=None, save_path=None)
+    iv = Intravariable(df, renderer=None, save_path=None)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         iv.windowed_significance(save_results=False, window_size=timedelta(minutes=5))
@@ -73,7 +73,7 @@ def test_no_deprecation_warnings_in_gap_returns():
     # separate instance: windowed_significance recasts self.df's clock, which gap_returns
     # cannot join against afterwards
     df = datasets.mcar_df(n_cases=15, n_steps=(20, 30), p=0.2, seed=0)
-    iv = IntravariableImperfection(df, renderer=None, save_path=None)
+    iv = Intravariable(df, renderer=None, save_path=None)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         iv.gap_returns(save_results=False)

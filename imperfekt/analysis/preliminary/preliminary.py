@@ -1,3 +1,4 @@
+import traceback
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -7,7 +8,7 @@ import plotly.graph_objects as go
 import polars as pl
 from scipy.stats import shapiro
 
-from imperfekt.analysis import case_metrics as case_metrics_module
+from imperfekt.analysis.aspect import Aspect
 from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.preliminary import case as case_module
 from imperfekt.analysis.utils import pretty_printing, visualization_utils
@@ -32,7 +33,10 @@ class PreliminaryResults:
         self.plots = PreliminaryPlots()
 
 
-class Preliminary:
+class Preliminary(Aspect):
+    ASPECT = "preliminary"
+    PER_VARIABLE = True
+
     # Case-level summary measures of the observed values.
     CASE_METRIC_COLS: list[str] = [
         "value_mean",
@@ -69,32 +73,17 @@ class Preliminary:
             plot_library (str): The plotting library to use ('matplotlib' or 'plotly').
             renderer (str): The renderer for Plotly visualizations.
         """
-        if not renderer and not save_path:
-            pretty_printing.rich_warning(
-                "⚠️ No renderer or save_path provided. "
-                "Visualizations will not be displayed or saved."
-            )
-        # Dataframe that will be analyzed
-        self.df: pl.DataFrame = df
-        # Relevant columns for the analysis
-        self.id_col = id_col
-        self.clock_col = clock_col
-        self.clock_no_col = clock_no_col
-        self._generate_clock_no_col()
-        self.cols = cols or [c for c in df.columns if c not in {id_col, clock_col, clock_no_col}]
+        super().__init__(
+            df=df,
+            id_col=id_col,
+            clock_col=clock_col,
+            clock_no_col=clock_no_col,
+            cols=cols,
+            save_path=save_path,
+            plot_library=plot_library,
+            renderer=renderer,
+        )
         self.alpha = alpha
-
-        # Result persistence
-        self.save_path = save_path
-
-        # Plotting library
-        if plot_library not in ["matplotlib", "plotly"]:
-            raise ValueError(
-                f"Unsupported plot library: {plot_library}. Supported libraries: 'matplotlib', 'plotly'."
-            )
-        self.plot_library = plot_library
-        # Plotly rendering
-        self.renderer = renderer
 
         # Results
         self.results = PreliminaryResults()
@@ -420,11 +409,6 @@ class Preliminary:
         Returns:
             self: Supports method chaining.
         """
-        path = None
-        if self.save_path and save_results:
-            path = Path(self.save_path) / "case_metrics"
-            path.mkdir(parents=True, exist_ok=True)
-
         base = case_module.case_metrics(
             df=self.df,
             cols=self.cols,
@@ -435,56 +419,51 @@ class Preliminary:
             min_obs_slope=min_obs_slope,
             slope_time_unit=slope_time_unit,
         )
-        self.results.cm_case_metrics = base.select(
-            [self.id_col, "variable", *self.CASE_METRIC_COLS]
+        self._store_case_metrics(
+            base.select([self.id_col, "variable", *self.CASE_METRIC_COLS]), save_results
         )
-
-        if save_results and path:
-            self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
-            case_metrics_module.write_case_summary(
-                self.results.cm_case_metrics, "preliminary", self.id_col, True, path
-            )
-
         return self
 
-    def run(self, lags: int = 20, save_results: bool = True, use: str = "pairwise"):
+    def run(
+        self, save_results: bool = True, lags: int = 20, use: str = "pairwise"
+    ) -> "Preliminary":
         """
         Runs all preliminary analyses: descriptive statistics, normality tests,
         autocorrelation, correlation, and the case-level summary measures.
 
         Parameters:
-            lags (int): Number of lags for autocorrelation.
             save_results (bool): Whether to save the results.
+            lags (int): Number of lags for autocorrelation.
             use (str): Method for correlation ('listwise' or 'pairwise').
         Returns:
-            self: Returns the instance for method chaining.
+            self: Supports method chaining. A failing analysis is reported and skipped.
         """
-        self.describe_df(save_results=save_results)
-        self.shapiro_wilk(save_results=save_results)
-        self.multivariate_normality(save_results=save_results)
-        self.autocorrelation(lags=lags, save_results=save_results)
-        self.correlation(use=use, save_results=save_results)
-        self.case_metrics(save_results=save_results)
+        parts = [
+            ("descriptive statistics", lambda: self.describe_df(save_results=save_results)),
+            ("Shapiro-Wilk test", lambda: self.shapiro_wilk(save_results=save_results)),
+            (
+                "multivariate normality test",
+                lambda: self.multivariate_normality(save_results=save_results),
+            ),
+            (
+                "autocorrelation",
+                lambda: self.autocorrelation(lags=lags, save_results=save_results),
+            ),
+            ("correlation", lambda: self.correlation(use=use, save_results=save_results)),
+            ("case metrics", lambda: self.case_metrics(save_results=save_results)),
+        ]
+        for name, part in parts:
+            try:
+                part()
+            except Exception as e:
+                print(traceback.format_exc())
+                pretty_printing.rich_error(f"Error in {name}: {e}")
         return self
 
-    def generate_html_report(
-        self, report_path: str = "preliminary_report.html", title: str | None = None
-    ):
-        """Generates an HTML report from the analysis results."""
-        if not self.save_path:
-            pretty_printing.rich_warning("⚠️ Cannot generate report without a save_path.")
-            return
-        else:
-            self.save_path = Path(self.save_path)
-            self.save_path.mkdir(parents=True, exist_ok=True)
-
+    def _report_generator(self):
         from .html_report_generator import PreliminaryHTMLReportGenerator
 
-        # Create report generator and generate report
-        report_generator = PreliminaryHTMLReportGenerator(self)
-        full_report_path = report_generator.generate_report(report_path, title=title)
-
-        pretty_printing.rich_info(f"✅ Report generated at [green]{full_report_path}[/green]")
+        return PreliminaryHTMLReportGenerator(self)
 
     def _plot_heatmap(
         self, matrix: pl.DataFrame, save_path: Path | None, save_results: bool = True
@@ -563,19 +542,6 @@ class Preliminary:
             print(f"Heatmap saved to {save_path}")
 
         return fig
-
-    def _generate_clock_no_col(self):
-        self.df = self.df.sort([self.id_col, self.clock_col])
-        if self.clock_no_col not in self.df.columns:
-            self.df = self.df.with_columns(
-                pl.cum_count(self.id_col).over(self.id_col).alias(self.clock_no_col)
-            )
-
-    def _path(self, subpath: str) -> Path | None:
-        """Generates a full path for saving results."""
-        if self.save_path:
-            return self.save_path / subpath
-        return None
 
 
 if __name__ == "__main__":

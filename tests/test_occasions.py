@@ -16,8 +16,8 @@ from polars.testing import assert_frame_equal
 
 from imperfekt import Imperfekt
 from imperfekt.analysis.intervariable import row_statistics
-from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
-from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
+from imperfekt.analysis.intervariable.intervariable import Intervariable
+from imperfekt.analysis.intravariable.intravariable import Intravariable
 from imperfekt.analysis.irregularity.irregularity import Irregularity
 from imperfekt.analysis.preliminary.preliminary import Preliminary
 from imperfekt.analysis.utils import masking
@@ -147,16 +147,11 @@ def test_intervariable_occasions_gridded_equals_raw(raw, gridded):
     assert on_grid.rows == "occasions"
     for iv in (on_raw, on_grid):
         iv.case_metrics(save_results=False)
-        iv.row_statistics(save_results=False)
 
     # The case without occasions is part of the grid frame only (see the irregularity test).
     assert_frame_equal(
         sorted_metrics(on_grid.results.cm_case_metrics.filter(pl.col("id") != EMPTY_ID)),
         sorted_metrics(on_raw.results.cm_case_metrics),
-    )
-    assert_frame_equal(
-        sorted_metrics(on_grid.results.rs_case_level_statistics),
-        sorted_metrics(on_raw.results.rs_case_level_statistics),
     )
 
 
@@ -220,7 +215,7 @@ def test_invalid_intervariable_rows_raises(raw):
 
 def test_intravariable_keeps_every_grid_row(raw, gridded):
     in_imperfekt = imperfekt(gridded).intravariable
-    standalone = IntravariableImperfection(
+    standalone = Intravariable(
         df=gridded, cols=list(VITALS), save_path=None, renderer=None
     )
     for iv in (in_imperfekt, standalone):
@@ -325,8 +320,8 @@ def test_event_analysis_passes_rows_through(gridded, monkeypatch):
     # event run chains afterwards are stubbed out (several need pandas/pyarrow).
     stubbed = {
         Preliminary: ("describe_df", "multivariate_normality", "shapiro_wilk", "correlation"),
-        IntravariableImperfection: ("column_statistics", "date_time_statistics"),
-        IntervariableImperfection: (
+        Intravariable: ("column_statistics", "date_time_statistics"),
+        Intervariable: (
             "row_statistics",
             "symmetric_correlation",
             "mcar_test",

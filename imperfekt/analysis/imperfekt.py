@@ -5,8 +5,8 @@ import numpy as np
 import polars as pl
 
 from imperfekt.analysis import case_metrics as case_metrics_module
-from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
-from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
+from imperfekt.analysis.intervariable.intervariable import Intervariable
+from imperfekt.analysis.intravariable.intravariable import Intravariable
 from imperfekt.analysis.irregularity.irregularity import Irregularity
 from imperfekt.analysis.preliminary.preliminary import Preliminary
 from imperfekt.analysis.utils import (
@@ -75,7 +75,7 @@ class Imperfekt:
             intervariable_rows (str): Rows the intervariable analysis runs on. ``"occasions"``
                 (default) keeps only rows with at least one observed value, for a grid that
                 is a resampling artefact; ``"all"`` keeps every row, for a grid that is the
-                real measurement schedule. See IntervariableImperfection.__init__.
+                real measurement schedule. See Intervariable.__init__.
             mask (pl.DataFrame | None): Precomputed imperfection mask, used only when
                 ``imperfection="plausibility"``; the plausibility bounds are then not fitted
                 again. Internal, for group/event analysis: the bounds come from the whole
@@ -107,12 +107,8 @@ class Imperfekt:
         self.plausibility_reference_ranges = plausibility_reference_ranges
         self.intervariable_rows = intervariable_rows
 
-        self.missingness_mask = masking.create_missingness_mask(
-            df=self.df,
-            id_col=id_col,
-            clock_col=clock_col,
-            clock_no_col=clock_no_col,
-            cols=self.cols,
+        self.missingness_mask = masking.build_mask(
+            self.df, "missingness", id_col, clock_col, clock_no_col, self.cols
         )
 
         if imperfection == "missingness":
@@ -129,23 +125,19 @@ class Imperfekt:
             if missing_cols:
                 raise ValueError(f"mask is missing required columns: {missing_cols}")
             self.mask = mask.sort([self.id_col, self.clock_col])
-        elif imperfection == "plausibility":
-            self.mask = masking.create_plausibility_mask(
-                df=self.df,
-                id_col=self.id_col,
-                clock_col=self.clock_col,
-                clock_no_col=self.clock_no_col,
-                cols=self.cols,
-                method=plausibility_method,
-                threshold=plausibility_threshold,
-                scope=plausibility_scope,
-                missing_as=plausibility_missing_as,
-                reference_ranges=plausibility_reference_ranges,
-            )
         else:
-            raise ValueError(
-                f"Unsupported imperfection type: {imperfection!r}. "
-                "Supported types: 'missingness', 'plausibility'."
+            self.mask = masking.build_mask(
+                self.df,
+                imperfection,
+                self.id_col,
+                self.clock_col,
+                self.clock_no_col,
+                self.cols,
+                plausibility_method=plausibility_method,
+                plausibility_threshold=plausibility_threshold,
+                plausibility_scope=plausibility_scope,
+                plausibility_missing_as=plausibility_missing_as,
+                plausibility_reference_ranges=plausibility_reference_ranges,
             )
 
         self.alpha = alpha
@@ -178,7 +170,7 @@ class Imperfekt:
             renderer=self.renderer,
         )
 
-        self.intravariable = IntravariableImperfection(
+        self.intravariable = Intravariable(
             df=self.df,
             mask_df=self.mask,
             id_col=self.id_col,
@@ -191,7 +183,7 @@ class Imperfekt:
             renderer=self.renderer,
         )
 
-        self.intervariable = IntervariableImperfection(
+        self.intervariable = Intervariable(
             df=self.df,
             mask_df=self.mask,
             id_col=self.id_col,
@@ -209,6 +201,7 @@ class Imperfekt:
             df=self.df,
             id_col=self.id_col,
             clock_col=self.clock_col,
+            clock_no_col=self.clock_no_col,
             cols=self.cols,
             save_path=self.save_path / "irregularity" if self.save_path is not None else None,
             plot_library=self.plot_library,
@@ -286,6 +279,7 @@ class Imperfekt:
         min_obs_spread: int = 2,
         min_obs_slope: int = 2,
         slope_time_unit: str = "hour",
+        extended: bool = False,
     ) -> pl.DataFrame:
         """
         Compute the case-level metrics of all four aspects as one long table.
@@ -315,6 +309,7 @@ class Imperfekt:
             min_obs_spread=min_obs_spread,
             min_obs_slope=min_obs_slope,
             slope_time_unit=slope_time_unit,
+            extended=extended,
             mask=self.mask,
         )
         return self.case_metrics_table

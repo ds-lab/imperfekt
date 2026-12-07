@@ -86,19 +86,14 @@ for modus in MODI:
         plausibility_reference_ranges=REFERENCE_RANGES if use_ranges else None,
         plausibility_scope="global",
     )
-    imp.intravariable.column_statistics(save_results=False)
+    imp.intravariable.case_metrics(save_results=False)
 
-    stats = imp.intravariable.results.cs_case_level_statistics
+    stats = imp.intravariable.results.cm_case_metrics
     if stats is not None:
-        pct_cols = [c for c in stats.columns if c.endswith("_indicated_pct")]
-        results.append(
-            pl.DataFrame(
-                {
-                    "column": [c.removesuffix("_indicated_pct") for c in pct_cols],
-                    name: [stats[c].mean() for c in pct_cols],
-                }
-            )
+        per_column = stats.group_by("variable", maintain_order=True).agg(
+            pl.col("indicated_pct").mean().alias(name)
         )
+        results.append(per_column.rename({"variable": "column"}))
 
 # %%
 comparison = results[0]

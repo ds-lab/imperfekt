@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import plotly.graph_objects as go
 import polars as pl
 
-from imperfekt.analysis import case_metrics as case_metrics_module
+from imperfekt.analysis.aspect import Aspect
 from imperfekt.analysis.intervariable import (
     asymmetric_analysis,
     marmnar,
@@ -40,7 +40,6 @@ class IntervariablePlots:
 class IntervariableResults:
     def __init__(self):
         # Analytical results
-        self.rs_case_level_statistics: pl.DataFrame | None = None
         self.rs_empty_statistics: tuple | None = None
         self.rs_empty_case_level_statistics: pl.DataFrame | None = None
         self.mcar_results: dict = {}
@@ -56,7 +55,7 @@ class IntervariableResults:
         self.plots = IntervariablePlots()
 
 
-class IntervariableImperfection:
+class Intervariable(Aspect):
     """
     A class to analyze intervariable "imperfection" on a Polars DataFrame. Imperfection refers to missingness, noise etc. things that can be indicated using a binary mask.
     It provides methods to analyze row completeness, co-imperfection, cross-correlation and asymmetric observations on imperfect data.
@@ -122,7 +121,7 @@ class IntervariableImperfection:
 
     Methods:
         __init__(...):
-            Initializes the IntervariableImperfection class with the parameters above.
+            Initializes the Intervariable class with the parameters above.
         row_statistics(save_results):
             Analyzes row completeness in the DataFrame, including all-null rows and row-wise imperfection statistics.
         symmetric_correlation(save_results):
@@ -142,17 +141,16 @@ class IntervariableImperfection:
             variable over time.
         run(save_results,lagged_crosscorr_max_lag,asymmetric_analysis_window_size,asymmetric_analysis_window_location,
                 asymmetric_analysis_window_exclude_imperfect_ts,asymmetric_analysis_window_get_unique):
-            Runs all analyses in the IntervariableImperfection class, including row completeness, co-imperfection,
+            Runs all analyses in the Intervariable class, including row completeness, co-imperfection,
             Little's MCAR test, asymmetric observations on imperfect data, lagged cross-correlation,
             and visualization of missingness.
 
-        _path(sub_path):
-            Helper method to generate a full path for saving results.
-        _generate_clock_no_col():
-            Helper method that generates a clock number column if it does not exist in the DataFrame.
     """
 
     # --- Class-level configuration ---------------------------------------------
+
+    ASPECT = "intervariable"
+    PER_VARIABLE = False
 
     # Canonical case-level intervariable metrics, one row per case (across all variables).
     CASE_METRIC_COLS: list[str] = [
@@ -185,64 +183,37 @@ class IntervariableImperfection:
     ):
         if rows not in {"occasions", "all"}:
             raise ValueError(f"rows must be 'occasions' or 'all', got {rows!r}")
-        if not renderer and not save_path:
-            pretty_printing.rich_warning(
-                "⚠️ No renderer or save_path provided. "
-                "Visualizations will not be displayed or saved."
-            )
-        # Dataframe that will be analyzed
-        self.df = df
-        # Relevant columns for the analysis
-        self.id_col = id_col
-        self.clock_col = clock_col
-        self.clock_no_col = clock_no_col
-        self._generate_clock_no_col()
-        self.cols = cols or [c for c in df.columns if c not in {id_col, clock_col, clock_no_col}]
+        super().__init__(
+            df=df,
+            id_col=id_col,
+            clock_col=clock_col,
+            clock_no_col=clock_no_col,
+            cols=cols,
+            save_path=save_path,
+            plot_library=plot_library,
+            renderer=renderer,
+        )
 
         # Binary indicator mask for imperfection
         self.imperfection = imperfection
         if mask_df is not None:
             self.mask = mask_df
-        elif imperfection == "missingness":
-            self.mask = masking.create_missingness_mask(
-                df=self.df,
-                id_col=self.id_col,
-                clock_col=self.clock_col,
-                clock_no_col=self.clock_no_col,
-                cols=self.cols,
-            )
-        elif imperfection == "plausibility":
-            self.mask = masking.create_plausibility_mask(
-                df=self.df,
-                id_col=self.id_col,
-                clock_col=self.clock_col,
-                clock_no_col=self.clock_no_col,
-                cols=self.cols,
-                method=plausibility_method,
-                threshold=plausibility_threshold,
-                scope=plausibility_scope,
-                missing_as=plausibility_missing_as,
-                reference_ranges=plausibility_reference_ranges,
-            )
         else:
-            raise ValueError(
-                f"Unsupported imperfection type: {imperfection!r}. "
-                "Supported types: 'missingness', 'plausibility'."
+            self.mask = masking.build_mask(
+                self.df,
+                imperfection,
+                self.id_col,
+                self.clock_col,
+                self.clock_no_col,
+                self.cols,
+                plausibility_method=plausibility_method,
+                plausibility_threshold=plausibility_threshold,
+                plausibility_scope=plausibility_scope,
+                plausibility_missing_as=plausibility_missing_as,
+                plausibility_reference_ranges=plausibility_reference_ranges,
             )
 
         self.alpha = alpha
-        # Result persistence
-        self.save_path = Path(save_path) if save_path else None
-
-        # Plotting library
-        if plot_library not in ["matplotlib", "plotly"]:
-            raise ValueError(
-                f"Unsupported plot library: {plot_library}. Supported libraries: 'matplotlib', 'plotly'."
-            )
-        self.plot_library = plot_library
-
-        # Plotly rendering
-        self.renderer = renderer
 
         # Results
         self.results = IntervariableResults()
@@ -275,7 +246,7 @@ class IntervariableImperfection:
             analyze_all_null_rows (bool): Whether to compute the all-null row statistics.
 
         Returns:
-            self: Returns the instance of IntervariableImperfection for method chaining.
+            self: Returns the instance of Intervariable for method chaining.
         """
         new_path_level_name = "row_statistics"
         if self.save_path and save_results:
@@ -342,29 +313,13 @@ class IntervariableImperfection:
                 library=self.plot_library,
             )
 
-        # 3. Imperfect-variable stats per ID
-        self.results.rs_case_level_statistics = row_statistics.analyze_row_imperfection_per_id(
-            mask_df=self.mask,
-            cols=self.cols,
-            id_col=self.id_col,
-            clock_col=self.clock_col,
-            clock_no_col=self.clock_no_col,
-            save_path=self._path(f"{new_path_level_name}/row_completeness_per_id_stats.csv")
-            if self.save_path
-            else None,
-            save_results=save_results,
-        )
-
-        if self.renderer:
-            print("Row Completeness Stats (per ID):")
-            print(
-                self.results.rs_case_level_statistics.describe(interpolation="linear"),
-                "\n",
-            )
+        # 3. Average imperfect-variable share per case, from the case-metrics table
+        if self.results.cm_case_metrics is None:
+            self.case_metrics(save_results=False)
 
         case_level_histogram = visualization_utils.plot_histogram(
-            self.results.rs_case_level_statistics,
-            x="avg_indicated_vars_pct",
+            self.results.cm_case_metrics,
+            x="avg_indicated_pct",
             title="Average Imperfect Variables Per Row Percentage (per ID)",
             xaxis_title="Average Imperfect Variables Percentage",
             yaxis_title="#Cases",
@@ -376,8 +331,8 @@ class IntervariableImperfection:
             library=self.plot_library,
         )
         case_level_boxplot = visualization_utils.plot_boxplot(
-            self.results.rs_case_level_statistics,
-            y="avg_indicated_vars_pct",
+            self.results.cm_case_metrics,
+            y="avg_indicated_pct",
             title="Average Imperfect Variables Per Row Boxplot (per ID)",
             yaxis_title="Average Imperfect Variables Percentage",
             renderer=self.renderer,
@@ -462,7 +417,7 @@ class IntervariableImperfection:
             impute_strategy (str): The imputation strategy to use. Defaults to "mean". Options are: zero, mean, median, ffill_within_id.
             standardize (bool): Whether to standardize the data. Defaults to True.
         Returns:
-            self: Returns the instance of IntervariableImperfection for method chaining.
+            self: Returns the instance of Intervariable for method chaining.
         """
         new_path_level_name = "mar_mnar_test"
         if self.save_path and save_results:
@@ -512,7 +467,7 @@ class IntervariableImperfection:
         more for any pair.
 
         Returns:
-            self: Returns the instance of IntervariableImperfection for method chaining.
+            self: Returns the instance of Intervariable for method chaining.
         """
         new_path_level_name = "symmetric"
         if self.save_path and save_results:
@@ -597,7 +552,7 @@ class IntervariableImperfection:
             max_lag (int): The maximum lag to consider for cross-correlation. Defaults to 10.
 
         Returns:
-            self: Returns the instance of IntervariableImperfection for method chaining.
+            self: Returns the instance of Intervariable for method chaining.
         """
         self.sc_max_lag = max_lag
         new_path_level_name = "symmetric"
@@ -696,7 +651,7 @@ class IntervariableImperfection:
             max_lag (int): Maximum lag for asymmetric correlation analysis. Defaults to 10.
 
         Returns:
-            self: Returns the instance of IntervariableImperfection for method chaining.
+            self: Returns the instance of Intervariable for method chaining.
         """
         new_path_level_name = "asymmetric"
         if self.save_path and save_results:
@@ -771,7 +726,7 @@ class IntervariableImperfection:
             max_lag (int): The maximum lag to consider for cross-correlation. Defaults to 10.
 
         Returns:
-            self: Returns the instance of IntervariableImperfection for method chaining.
+            self: Returns the instance of Intervariable for method chaining.
         """
         self.ac_max_lag = max_lag
         new_path_level_name = "asymmetric"
@@ -909,88 +864,70 @@ class IntervariableImperfection:
         lagged_crosscorr_max_lag: int = 10,
         asymmetric_analysis_max_lag: int = 10,
     ):
-        """Runs all analyses in the IntervariableImperfection class, including row completeness, co-imperfection, Little's MCAR test, asymmetric imperfection, lagged cross-correlation, and visualization of missingness.
+        """Runs all analyses in the Intervariable class, including row completeness, co-imperfection, Little's MCAR test, asymmetric imperfection, lagged cross-correlation, and visualization of missingness.
 
         Parameters:
             save_results (bool): Whether to save the results to files. Defaults to True.
             lagged_crosscorr_max_lag (int): The maximum lag to consider for cross-correlation. Defaults to 10.
             asymmetric_analysis_max_lag (int): The maximum lag to consider for asymmetric missing-observation correlation. Defaults to 10.
         Returns:
-            None: This method does not return anything, it runs all analyses and saves the results to files.
+            self: Supports method chaining. A failing analysis is reported and skipped.
         """
         try:
             self.row_statistics(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in row completeness analysis: {e}")
+            pretty_printing.rich_error(f"Error in row completeness analysis: {e}")
         try:
             self.symmetric_correlation(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in co-imperfection analysis: {e}")
+            pretty_printing.rich_error(f"Error in co-imperfection analysis: {e}")
         try:
             self.symmetric_lagged_cross_correlation(
                 save_results=save_results, max_lag=lagged_crosscorr_max_lag
             )
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in cross-correlation analysis: {e}")
+            pretty_printing.rich_error(f"Error in cross-correlation analysis: {e}")
         try:
             self.mcar_test(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in Little's MCAR test: {e}")
+            pretty_printing.rich_error(f"Error in Little's MCAR test: {e}")
         try:
             self.mar_mnar_test(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in MAR/MNAR test: {e}")
+            pretty_printing.rich_error(f"Error in MAR/MNAR test: {e}")
         try:
             self.asymmetric_correlation(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in asymmetric correlation analysis: {e}")
+            pretty_printing.rich_error(f"Error in asymmetric correlation analysis: {e}")
         try:
             self.asymmetric_lagged_cross_correlation(
                 save_results=save_results, max_lag=asymmetric_analysis_max_lag
             )
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in asymmetric lagged cross-correlation analysis: {e}")
+            pretty_printing.rich_error(f"Error in asymmetric lagged cross-correlation analysis: {e}")
         try:
             self.case_metrics(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
-            print(f"🚩Error in case metrics: {e}")
+            pretty_printing.rich_error(f"Error in case metrics: {e}")
+        return self
 
-    def generate_html_report(
-        self, report_path: str = "intervariable_report.html", title: str | None = None
-    ):
-        """Generates an HTML report from the analysis results."""
-        if not self.save_path:
-            pretty_printing.rich_warning("⚠️ Cannot generate report without a save_path.")
-            return
-        else:
-            self.save_path = Path(self.save_path)
-            self.save_path.mkdir(parents=True, exist_ok=True)
-
+    def _report_generator(self):
         from .html_report_generator import IntervariableHTMLReportGenerator
 
-        # Create report generator and generate report
-        report_generator = IntervariableHTMLReportGenerator(self)
-        full_report_path = report_generator.generate_report(report_path, title=title)
-
-        pretty_printing.rich_info(f"✅ Report generated at [green]{full_report_path}[/green]")
-
-    def _path(self, subpath: str) -> Path | None:
-        if self.save_path:
-            return self.save_path / subpath
-        return None
+        return IntervariableHTMLReportGenerator(self)
 
     def case_metrics(
         self,
         save_results: bool = True,
-    ) -> "IntervariableImperfection":
+    ) -> "Intervariable":
         """
         Compute the case-level intervariable imperfection metrics, one row per case.
 
@@ -1023,20 +960,9 @@ class IntervariableImperfection:
         Returns:
             self: Supports method chaining.
         """
-        new_path_level_name = "case_metrics"
-        path = None
-        if self.save_path and save_results:
-            path = self.save_path / new_path_level_name
-            path.mkdir(parents=True, exist_ok=True)
-
         base = case_module.case_metrics(mask=self.mask, cols=self.cols, id_col=self.id_col)
 
-        self.results.cm_case_metrics = base.select([self.id_col, *self.CASE_METRIC_COLS])
-        if save_results and path:
-            self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
-            case_metrics_module.write_case_summary(
-                self.results.cm_case_metrics, "intervariable", self.id_col, False, path
-            )
+        self._store_case_metrics(base.select([self.id_col, *self.CASE_METRIC_COLS]), save_results)
         return self
 
     def _restrict_to_occasions(self):
@@ -1062,13 +988,6 @@ class IntervariableImperfection:
             pretty_printing.rich_info(
                 f"Intervariable: {n_dropped} of {n_rows} rows have no observed value in any "
                 "analysed column and are excluded (rows='occasions')."
-            )
-
-    def _generate_clock_no_col(self):
-        self.df = self.df.sort([self.id_col, self.clock_col])
-        if self.clock_no_col not in self.df.columns:
-            self.df = self.df.with_columns(
-                pl.cum_count(self.id_col).over(self.id_col).alias(self.clock_no_col)
             )
 
 
@@ -1132,7 +1051,7 @@ if __name__ == "__main__":
         orient="row",
     )
 
-    intervariable_imperfection = IntervariableImperfection(
+    intervariable_imperfection = Intervariable(
         df=df,
         id_col="patient",
         clock_col="time",

@@ -13,8 +13,7 @@ This module provides a suite of analyses for quantifying the **irregularity of t
    - [Interval Statistics](#1-interval-statistics-interval_statistics)
    - [Burstiness](#2-burstiness-burstiness)
    - [Interval Autocorrelation](#3-interval-autocorrelation-interval_autocorrelation)
-   - [Case Entropy & Adherence](#4-case-entropy--adherence-case_entropy_adherence)
-   - [Case-Level Irregularity Metrics](#5-case-level-irregularity-metrics-case_metrics)
+   - [Case-Level Irregularity Metrics](#4-case-level-irregularity-metrics-case_metrics)
 5. [Usage Example](#usage-example)
 6. [References](#references)
 
@@ -51,19 +50,16 @@ Irregularity
 │   └── renderer: str                 # Plotly renderer (default: "notebook_connected")
 │
 ├── Methods
-│   ├── interval_statistics()         # Per-case interval summary statistics
-│   ├── burstiness()                  # Burstiness coefficient per case and globally
+│   ├── interval_statistics()         # CV violin plot of the per-case interval CV
+│   ├── burstiness()                  # Burstiness coefficient per case (not part of run())
 │   ├── interval_autocorrelation()    # Autocorrelation of the interval sequence
-│   ├── case_entropy_adherence()    # Per-case Shannon entropy and adherence rate
 │   ├── case_metrics()                # Case-level metrics, one row per case
 │   └── run()                         # Execute all analyses
 │
 └── results: IrregularityResults
-    ├── ins_case_statistics: pl.DataFrame
     ├── bu_case_burstiness: pl.DataFrame
     ├── bu_global_burstiness: pl.DataFrame
     ├── ia_autocorrelation: pl.DataFrame
-    ├── ea_case_entropy_adherence: pl.DataFrame
     ├── cm_case_metrics: pl.DataFrame
     └── plots: IrregularityPlots
         ├── ins_cv_violin
@@ -77,23 +73,7 @@ Irregularity
 
 ### 1. Interval Statistics (`interval_statistics`)
 
-Computes per-case summary statistics of inter-observation intervals. The **coefficient of variation (CV)** is the primary irregularity score.
-
-
-#### Metrics Computed
-
-| Metric | Description |
-|--------|-------------|
-| `n_intervals` | Number of inter-observation intervals for this case |
-| `mean_seconds` | Mean interval length |
-| `median_seconds` | Median interval length |
-| `std_seconds` | Standard deviation of interval lengths |
-| `cv` | Coefficient of variation: $\text{CV} = \sigma / \mu$. CV = 0 for a perfectly regular grid; higher values indicate increasing irregularity |
-| `iqr_seconds` | Interquartile range (Q75 − Q25) of interval lengths |
-| `min_seconds` | Shortest interval |
-| `max_seconds` | Longest interval |
-
-Entities with only one observation (zero intervals after differencing) are preserved in the output with NaN for all statistics.
+Plots the distribution of the per-case **coefficient of variation (CV)**, the primary irregularity score ($\text{CV} = \sigma / \mu$; 0 for a perfectly regular grid, higher values indicate increasing irregularity). The values are `interval_cv` of `results.cm_case_metrics`; the method computes that table if `case_metrics()` has not run yet. The numbers per case are described in [Case-Level Irregularity Metrics](#4-case-level-irregularity-metrics-case_metrics).
 
 #### Visualization
 
@@ -103,7 +83,7 @@ Entities with only one observation (zero intervals after differencing) are prese
 
 ### 2. Burstiness (`burstiness`)
 
-Quantifies whether observations cluster in **bursts** — dense periods of activity separated by long gaps.
+Quantifies whether observations cluster in **bursts** — dense periods of activity separated by long gaps. Not part of `run()`: call `burstiness()` explicitly. Since $B = (\text{CV} - 1) / (\text{CV} + 1)$, it is a monotone transform of `interval_cv` and carries no additional information.
 
 
 #### Burstiness Coefficient
@@ -123,7 +103,7 @@ Where $\mu$ and $\sigma$ are the mean and standard deviation of inter-observatio
 
 Entities with fewer than 3 intervals receive NaN for `std_interval` and `burstiness_coeff`.
 
-Global burstiness is computed over all pooled intervals (again entities with fewer than 3 intervals are removed).
+`results.bu_global_burstiness` has one row, `n_cases`, `median` and `mean` of the case coefficients over the cases with at least 3 intervals, so every case weighs the same.
 
 #### Visualization
 
@@ -158,61 +138,11 @@ Custom implementation (reuses `autocorrelation.acf()` from `intravariable`)
 
 ---
 
-### 4. Case Entropy & Adherence (`case_entropy_adherence`)
-
-Computes **per-case** Shannon entropy and adherence rate — entropy and adherence of each case's own interval distribution.
-
-#### Key design choice: adherence to own dominant
-
-Adherence is measured against each case's **own** dominant interval, not a dataset-wide dominant. A patient with a unique but perfectly consistent 45-minute rhythm scores `adherence_rate = 1.0`. A dataset-wide dominant would conflate dataset-level and case-level irregularity.
-
-#### Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `bin_resolution_seconds` | 60.0 | Bin width for discretizing intervals |
-| `adherence_tolerance` | 0.5 | Fractional tolerance around each case's own dominant interval |
-| `min_intervals` | 2 | Minimum intervals required; entities below this threshold receive NaN |
-
-#### Method
-
-For each case $i$ with $N_i$ intervals and bin resolution $r$:
-
-**Empirical distribution:**
-
-$$p_{i,j} = \frac{n_{i,j}}{N_i}$$
-
-where $n_{i,j}$ is the count of case $i$'s intervals falling in bin $j$.
-
-**Shannon entropy:**
-
-$$H_i = -\sum_{j} p_{i,j} \log_2 p_{i,j}, \qquad \tilde{H}_i = \frac{H_i}{\log_2 K_i} \in [0, 1]$$
-
-where $K_i$ is the number of distinct bins for case $i$. Defined as 0 when $K_i = 1$.
-
-**Adherence rate:**
-
-$$A_i = \frac{1}{N_i} \sum_{k} \mathbf{1}\!\left[\Delta t_{i,k} \in \left[\delta_i^* (1 - \tau),\; \delta_i^* (1 + \tau)\right]\right]$$
-
-where $\delta_i^* = b_i^* \cdot r$ is the center of case $i$'s own dominant bin and $\tau$ is `adherence_tolerance`.
-
-#### Output
-
-| Field | Description |
-|-------|-------------|
-| `entropy_bits` | Raw Shannon entropy $H_i$ in bits |
-| `normalized_entropy` | $\tilde{H}_i \in [0, 1]$: 0 = perfectly regular, 1 = maximally irregular |
-| `adherence_rate` | $A_i \in [0, 1]$: fraction of intervals near this case's own dominant rhythm |
-| `n_adhering_intervals` | Count of intervals within the adherence band |
-
----
-
-### 5. Case-Level Irregularity Metrics (`case_metrics`)
+### 4. Case-Level Irregularity Metrics (`case_metrics`)
 
 Computes the canonical case-level irregularity metrics — one row per case.
 
-Independent of `interval_statistics()` and `case_entropy_adherence()`; it neither needs nor runs
-them. A case with at most one observation occasion gets a row with null metrics.
+Independent of `interval_statistics()`; it does not need it. A case with at most one observation occasion gets a row with null metrics.
 
 #### Metrics
 
@@ -301,14 +231,11 @@ analysis.run(
 )
 
 # Access results
-print(analysis.results.ins_case_statistics)  # CV and interval stats per case
-print(analysis.results.bu_case_burstiness)  # Burstiness per case
-print(analysis.results.ea_case_entropy_adherence)  # Entropy and adherence per case
 print(analysis.results.cm_case_metrics)  # Per-case metrics
 print(analysis.results.ia_autocorrelation)  # Global interval autocorrelation
 
 # Run individual analyses and chain
-analysis.interval_statistics().case_entropy_adherence().case_metrics()
+analysis.case_metrics().interval_statistics().burstiness()  # burstiness only on request
 
 # Strata: fit on a training cohort, apply the thresholds to a held-out one
 import imperfekt
@@ -324,7 +251,7 @@ test_labels, _ = imperfekt.stratify(cm_test, "irregularity", thresholds=threshol
 ## References
 
 1. **Shannon, C. E.** (1948). A mathematical theory of communication. *Bell System Technical Journal*, 27(3), 379–423. https://doi.org/10.1002/j.1538-7305.1948.tb01338.x
-   - Used for: Shannon entropy formula for quantifying spread of the interval distribution (per case in `case_entropy_adherence`).
+   - Used for: Shannon entropy formula for quantifying spread of the interval distribution (per case in `case_metrics`).
 
 2. **Goh, K.-I., & Barabási, A.-L.** (2008). Burstiness and memory in complex systems. *EPL (Europhysics Letters)*, 81(4), 48002. https://doi.org/10.1209/0295-5075/81/48002
    - Used for: Burstiness coefficient $B = (\sigma - \mu) / (\sigma + \mu)$.

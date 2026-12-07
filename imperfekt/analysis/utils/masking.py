@@ -365,6 +365,48 @@ def create_missingness_mask(
     return missing_mask
 
 
+def build_mask(
+    df: pl.DataFrame,
+    imperfection: str,
+    id_col: str = "id",
+    clock_col: str = "clock",
+    clock_no_col: str = "clock_no",
+    cols: list[str] | None = None,
+    plausibility_method: str | None = "iqr",
+    plausibility_threshold: float = 1.5,
+    plausibility_scope: str = "global",
+    plausibility_missing_as: str = "ignore",
+    plausibility_reference_ranges: dict | None = None,
+) -> pl.DataFrame:
+    """
+    Build the binary imperfection mask for ``imperfection`` ("missingness" or "plausibility").
+
+    The plausibility_* parameters are only used for "plausibility". Raises ValueError for any
+    other imperfection type.
+    """
+    if imperfection == "missingness":
+        return create_missingness_mask(
+            df=df, id_col=id_col, clock_col=clock_col, clock_no_col=clock_no_col, cols=cols
+        )
+    if imperfection == "plausibility":
+        return create_plausibility_mask(
+            df=df,
+            id_col=id_col,
+            clock_col=clock_col,
+            clock_no_col=clock_no_col,
+            cols=cols,
+            method=plausibility_method,
+            threshold=plausibility_threshold,
+            scope=plausibility_scope,
+            missing_as=plausibility_missing_as,
+            reference_ranges=plausibility_reference_ranges,
+        )
+    raise ValueError(
+        f"Unsupported imperfection type: {imperfection!r}. "
+        "Supported types: 'missingness', 'plausibility'."
+    )
+
+
 def create_missingness_mask_long_table(
     df: pl.DataFrame,
     cols: list | None = None,

@@ -2,7 +2,6 @@ from pathlib import Path
 
 import polars as pl
 
-from imperfekt.analysis.irregularity import burstiness as burstiness_module
 from imperfekt.analysis.utils import pretty_printing, visualization_utils
 from imperfekt.analysis.utils.kruskal_wallis import perform_statistical_analysis
 
@@ -296,59 +295,6 @@ def gap_returns(
     return kw_result, gap_return_boxplot, pval_heatmap_fig, es_heatmap_fig, bins
 
 
-############################################################
-#                  Gap Burstiness                          #
-############################################################
-
-
-def compute_gap_burstiness(
-    gaps_df: pl.DataFrame,
-    id_col: str = "id",
-) -> pl.DataFrame:
-    """
-    Compute the global burstiness coefficient over all gap lengths for one variable.
-
-    Delegates to burstiness_module.compute_global_burstiness() after renaming
-    'time_length' → 'interval_seconds'. Null gap lengths are dropped.
-
-    B = (std - mean) / (std + mean)  [Goh & Barabasi, 2008]
-    Range [-1, 1]: -1 = perfectly regular, 0 = Poisson, >0 = bursty.
-
-    Parameters:
-        gaps_df (pl.DataFrame): Rows for a single variable from gs_gaps_observation_runs,
-                                must contain 'time_length' and id_col columns.
-        id_col (str): Entity identifier column name.
-
-    Returns:
-        pl.DataFrame: Single-row summary with columns:
-            n_gaps, mean_gap_seconds, std_gap_seconds, gap_burstiness_coeff.
-        Returns None if the input is empty after filtering nulls.
-    """
-    valid = gaps_df.filter(pl.col("time_length").is_not_null()).rename(
-        {"time_length": "interval_seconds"}
-    )
-    if valid.is_empty():
-        return pl.DataFrame(
-            {
-                "n_gaps": [0],
-                "mean_gap_seconds": [None],
-                "std_gap_seconds": [None],
-                "gap_burstiness_coeff": [None],
-            }
-        )
-
-    result = burstiness_module.compute_global_burstiness(valid, id_col=id_col)
-
-    return result.rename(
-        {
-            "n_intervals": "n_gaps",
-            "mean_interval": "mean_gap_seconds",
-            "std_interval": "std_gap_seconds",
-            "burstiness_coeff": "gap_burstiness_coeff",
-        }
-    )
-
-
 if __name__ == "__main__":
     pl.Config.set_tbl_cols(25)
     pl.Config.set_tbl_rows(20)
@@ -390,6 +336,3 @@ if __name__ == "__main__":
     print(result)
     kw_result, gap_return_boxplot, pval_heatmap_fig, es_heatmap_fig = gap_returns(result, col="dbp")
     print(kw_result)
-
-    burstiness = compute_gap_burstiness(result.filter(pl.col("variable") == "dbp"))
-    print(burstiness)

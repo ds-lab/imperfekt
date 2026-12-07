@@ -13,6 +13,7 @@ def case_metrics(
     bin_resolution_seconds: float = 60.0,
     adherence_tolerance: float = 0.5,
     min_intervals: int = 2,
+    extended: bool = False,
 ) -> pl.DataFrame:
     """
     Compute the per-case, per-variable intravariable imperfection metrics.
@@ -34,6 +35,11 @@ def case_metrics(
         gap_dominant_seconds : the case's dominant gap length in seconds, the reference of
                              gap_adh_rate (level, descriptive only). Null where gap_adh_rate is.
 
+    With ``extended=True`` two more metrics follow, computed over the case's gap lengths like
+    the interval metrics of the irregularity aspect:
+        gap_cv             : σ / μ of the gap lengths; null below two gaps
+        gap_qcod           : (Q3 − Q1) / (Q3 + Q1) of the gap lengths; null without a gap
+
     A gap is the time between two consecutive observed values of a variable that have at
     least one imperfect row between them. Gap entropy and adherence are null for fewer than
     ``min_intervals`` gaps.
@@ -48,9 +54,11 @@ def case_metrics(
         bin_resolution_seconds (float): Bin width for entropy/adherence computation.
         adherence_tolerance (float): Fractional tolerance around the dominant gap length.
         min_intervals (int): Minimum number of gaps for entropy and adherence.
+        extended (bool): Also compute gap_cv and gap_qcod.
 
     Returns:
-        pl.DataFrame: One row per (id_col, variable) with the six metric columns.
+        pl.DataFrame: One row per (id_col, variable) with the six metric columns (eight with
+            ``extended``).
     """
     keys = [id_col, "variable"]
     long = mask.unpivot(
@@ -89,21 +97,26 @@ def case_metrics(
         pl.col("time_length").cast(pl.Float64).median().alias("gap_median_seconds")
     )
 
-    return (
+    frame = (
         mask.select(id_col)
         .unique()
         .join(pl.DataFrame({"variable": cols}), how="cross")
         .join(burden, on=keys, how="left")
         .join(regularity, on=keys, how="left")
         .join(median_gap, on=keys, how="left")
-        .select(
-            *keys,
-            "indicated_pct",
-            "indicated_centroid",
-            "gap_adh_rate",
-            "gap_entropy",
-            "gap_median_seconds",
-            "gap_dominant_seconds",
-        )
-        .sort(keys)
     )
+    metrics = [
+        "indicated_pct",
+        "indicated_centroid",
+        "gap_adh_rate",
+        "gap_entropy",
+        "gap_median_seconds",
+        "gap_dominant_seconds",
+    ]
+    if extended:
+        dispersion = case_stats.dispersion(
+            gaps.select(*keys, pl.col("time_length").cast(pl.Float64).alias("seconds")), by=keys
+        ).select(*keys, pl.col("cv").alias("gap_cv"), pl.col("qcod").alias("gap_qcod"))
+        frame = frame.join(dispersion, on=keys, how="left")
+        metrics += ["gap_cv", "gap_qcod"]
+    return frame.select(*keys, *metrics).sort(keys)

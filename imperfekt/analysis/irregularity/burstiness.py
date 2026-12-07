@@ -12,7 +12,8 @@ def compute_burstiness_coefficient(
     """
     Compute the burstiness coefficient B per case.
 
-    B = (std - mean) / (std + mean)  (Goh & Barabasi, 2006)
+    B = (std - mean) / (std + mean)  (Goh & Barabasi, 2006), equivalently (CV - 1) / (CV + 1)
+    with CV = std / mean.
     Range: [-1, 1]
         B = -1  perfectly regular (all intervals equal)
         B =  0  Poisson process (random)
@@ -59,56 +60,22 @@ def compute_burstiness_coefficient(
     return case_stats
 
 
-def compute_global_burstiness(
-    delta_t_df: pl.DataFrame,
-    id_col: str = "id",
-) -> pl.DataFrame:
+def compute_global_burstiness(case_burstiness: pl.DataFrame) -> pl.DataFrame:
     """
-    Compute the burstiness coefficient B over all pooled inter-observation intervals,
-    restricted to cases that have at least 3 intervals (the same threshold used at
-    the case level). Cases with fewer than 3 intervals are excluded because their
-    rhythm cannot be reliably characterised individually, and including their sparse
-    intervals would distort the global estimate.
+    Summarize the per-case burstiness coefficients, every case weighted equally.
 
-    B = (std - mean) / (std + mean)  (Goh & Barabasi, 2006, https://doi.org/10.48550/arXiv.physics/0610233)
-    Range: [-1, 1]
-        B = -1  perfectly regular (all intervals equal)
-        B =  0  Poisson process (random)
-        B >  0  bursty (clusters of events separated by long gaps)
+    Only cases with at least 3 intervals and a defined coefficient enter; the others cannot
+    be characterized individually.
 
     Parameters:
-        delta_t_df (pl.DataFrame): DataFrame with columns [id_col, ..., "interval_seconds"].
-        id_col (str): Case identifier column.
+        case_burstiness (pl.DataFrame): Output of compute_burstiness_coefficient.
 
     Returns:
-        pl.DataFrame: Single-row DataFrame with columns:
-            n_intervals, mean_interval, std_interval, burstiness_coeff.
+        pl.DataFrame: Single row with n_cases, median and mean of burstiness_coeff.
     """
-    eligible_ids = (
-        delta_t_df.group_by(id_col).agg(pl.len().alias("n")).filter(pl.col("n") >= 3).select(id_col)
-    )
-    pooled = delta_t_df.join(eligible_ids, on=id_col, how="inner")
-
-    stats = pooled.select(
-        pl.len().alias("n_intervals"),
-        pl.col("interval_seconds").mean().alias("mean_interval"),
-        pl.col("interval_seconds").std().alias("std_interval"),
-    )
-    row = stats.row(0, named=True)
-    n = row["n_intervals"]
-    mean_val = row["mean_interval"]
-    std_val = row["std_interval"]
-
-    if n >= 3 and (mean_val + std_val) != 0:
-        b = (std_val - mean_val) / (std_val + mean_val)
-    else:
-        b = None
-
+    values = case_burstiness.filter(
+        (pl.col("n_intervals") >= 3) & pl.col("burstiness_coeff").is_not_null()
+    )["burstiness_coeff"]
     return pl.DataFrame(
-        {
-            "n_intervals": [n],
-            "mean_interval": [mean_val],
-            "std_interval": [std_val],
-            "burstiness_coeff": [b],
-        }
+        {"n_cases": [values.len()], "median": [values.median()], "mean": [values.mean()]}
     )

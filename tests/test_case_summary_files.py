@@ -6,8 +6,8 @@ import polars as pl
 import pytest
 
 from imperfekt import (
-    IntervariableImperfection,
-    IntravariableImperfection,
+    Intervariable,
+    Intravariable,
     Irregularity,
     Preliminary,
     case_metrics,
@@ -17,8 +17,8 @@ from imperfekt.analysis.irregularity.irregularity import IrregularityResults
 
 CLASSES = {
     "preliminary": Preliminary,
-    "intravariable": IntravariableImperfection,
-    "intervariable": IntervariableImperfection,
+    "intravariable": Intravariable,
+    "intervariable": Intervariable,
     "irregularity": Irregularity,
 }
 
@@ -65,9 +65,9 @@ def test_pooled_duplicates_are_removed():
     assert not hasattr(irregularity, "ins_global_statistics")
     assert not hasattr(irregularity, "domf_frequency_summary")
 
-    intra = IntravariableImperfection(df=_df(), save_path=None, renderer=None).results
+    intra = Intravariable(df=_df(), save_path=None, renderer=None).results
     assert not hasattr(intra, "cs_overall_statistics")
     assert not hasattr(intra, "gs_gap_dominant")
 
-    inter = IntervariableImperfection(df=_df(), save_path=None, renderer=None).results
+    inter = Intervariable(df=_df(), save_path=None, renderer=None).results
     assert not hasattr(inter, "rs_overall_statistics")

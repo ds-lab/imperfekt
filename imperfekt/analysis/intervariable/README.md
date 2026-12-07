@@ -25,7 +25,7 @@ This module provides a comprehensive suite of analyses for examining **intervari
 
 ## Overview
 
-The `IntervariableImperfection` class analyzes imperfection patterns **across multiple variables**.
+The `Intervariable` class analyzes imperfection patterns **across multiple variables**.
 
 **Rows analysed.** By default (`rows="occasions"`) every method runs on the observation occasions only: rows with at least one non-null value in `cols`. On data resampled onto a regular grid, the all-null grid rows would otherwise dominate the co-imperfection patterns and mix the measurement frequency into the per-measurement completeness. Pass `rows="all"` (or `Imperfekt(..., intervariable_rows="all")`) when the grid is the real measurement schedule and an all-null row is itself information, e.g. a detached sensor. In particular, if you suspect block missingness (all variables dropping out together), use `"all"`: with `"occasions"` the dropped-out rows are not occasions and the whole-row co-missingness pattern does not appear. With `"occasions"`, lags count occasions rather than grid steps and cases without any occasion are absent from the results. The all-null row statistics of `row_statistics()` (`rs_empty_statistics`, `rs_empty_case_level_statistics`) are the one exception: they always cover every row, because they describe exactly the rows the restriction drops. See [Diagnosing block missingness](../../../README.md#diagnosing-block-missingness).
 
@@ -41,7 +41,7 @@ It addresses questions such as:
 ## Class Structure
 
 ```
-IntervariableImperfection
+Intervariable
 ├── Parameters (constructor)
 │   ├── df: pl.DataFrame              # Original data
 │   ├── imperfection: str             # Type of imperfection (default: "missingness")
@@ -67,7 +67,6 @@ IntervariableImperfection
 │   └── generate_html_report()        # Create HTML summary
 │
 └── results: IntervariableResults
-    ├── rs_case_level_statistics: pl.DataFrame
     ├── rs_empty_statistics: pl.DataFrame
     ├── mcar_results: pl.DataFrame
     ├── mar_mnar_results: pl.DataFrame
@@ -96,12 +95,10 @@ Analyzes row-level imperfection patterns: how many variables are imperfect per o
 |--------|-------------|
 | `all_null_rows` | Rows where all analyzed variables are imperfect |
 | `all_null_pct` | Percentage of *completely* imperfect rows |
-| `indicated_vars` | Count of imperfect variables per row |
-| `indicated_vars_pct` | Percentage of variables imperfect per row, e.g. 2 of 4 variables are missing at t=2 ➡️ 50% |
 
 #### Case-Level Analysis
 
-Computes the same metrics grouped by `id_col` to identify cases with unusually high row-level imperfection.
+The per-case average percentage of imperfect variables per row (`avg_indicated_pct`, e.g. 2 of 4 variables missing at t=2 ➡️ 50%) is a column of `results.cm_case_metrics`; the method computes that table if `case_metrics()` has not run yet.
 
 #### Visualization
 
@@ -405,7 +402,7 @@ The module helps classify imperfection into three categories [[3]](#references):
 ```python
 import polars as pl
 from pathlib import Path
-from imperfekt.analysis.intervariable import IntervariableImperfection
+from imperfekt.analysis.intervariable import Intervariable
 
 # Load your data
 df = pl.DataFrame(
@@ -427,7 +424,7 @@ df = pl.DataFrame(
 ).with_columns(pl.col("time").str.strptime(pl.Datetime, format="%Y-%m-%d %H:%M"))
 
 # Initialize analysis
-analysis = IntervariableImperfection(
+analysis = Intervariable(
     df=df,
     imperfection="missingness",
     id_col="patient",

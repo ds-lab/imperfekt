@@ -11,7 +11,7 @@ Imperfection refers to missingness, implausible values, irregular sampling, and 
 
 This library provides tools to analyze data quality issues in time-series data, including:
 - **Preliminary analysis** of the observed values (description, normality, correlation)
-- **Irregularity analysis** of the observation time grid (intervals, burstiness, dominant frequency)
+- **Irregularity analysis** of the observation time grid (interval regularity; burstiness on request)
 - **Intravariable analysis** of imperfection patterns for individual variables
 - **Intervariable analysis** of co-occurring imperfections across multiple parameters
 - **Group- and event-based analysis** to compare imperfection between cohorts or around events
@@ -60,7 +60,7 @@ analyzer = Imperfekt(
 
 # Simple intravariable imperfection stats
 analyzer.intravariable.column_statistics(save_results=True)
-print(analyzer.intravariable.results.cs_case_level_statistics)
+print(analyzer.intravariable.results.cm_case_metrics)  # one row per case and variable
 
 # Run full imperfection analysis (preliminary, irregularity, intra- and intervariable analyses)
 analyzer.run()  # cheap_mode=True for a faster, reduced set of analyses

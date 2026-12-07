@@ -7,7 +7,7 @@ package Imperfection {
         ' ----------------------------
         ' Core analysis class
         ' ----------------------------
-        class IntravariableImperfection {
+        class Intravariable {
             .. attributes ..
             - df: DataFrame
             - imperfection: str
@@ -24,7 +24,7 @@ package Imperfection {
             {static} CASE_METRIC_COLS: list
 
             .. operations ..
-            + IntravariableImperfection()
+            + Intravariable()
             + column_statistics()
             + gap_statistics()
             + gap_returns()
@@ -42,7 +42,6 @@ package Imperfection {
         ' ----------------------------
         ' Dedicated sub‑package
         ' ----------------------------
-        package column_statistics {}
         package gap_statistics {}
         package date_time_statistics {}
         package markov_chain_summary {}
@@ -52,24 +51,21 @@ package Imperfection {
         package "html_report_generator" as intravariable_html_report_generator {}
 
 
-        windowed_significance ---[hidden]up- IntravariableImperfection
-        intravariable_case ---[hidden]up- IntravariableImperfection
-        column_statistics ---[hidden]up- IntravariableImperfection
-        gap_statistics---[hidden]up- IntravariableImperfection
-        date_time_statistics ---[hidden]up- IntravariableImperfection
-        markov_chain_summary --[hidden]up- IntravariableImperfection
-        autocorrelation --[hidden]up- IntravariableImperfection
-        intravariable_html_report_generator --[hidden]up- IntravariableImperfection
+        windowed_significance ---[hidden]up- Intravariable
+        intravariable_case ---[hidden]up- Intravariable
+        gap_statistics---[hidden]up- Intravariable
+        date_time_statistics ---[hidden]up- Intravariable
+        markov_chain_summary --[hidden]up- Intravariable
+        autocorrelation --[hidden]up- Intravariable
+        intravariable_html_report_generator --[hidden]up- Intravariable
 
         ' ----------------------------
         ' Container for computed tables
         ' ----------------------------
         class IntravariableResults {
             ..attributes..
-                - cs_case_level_statistics: DataFrame
                 - gs_gaps_observation_runs: DataFrame
                 - gs_gaps_df: dict<DataFrame>
-                - gs_gap_burstiness: dict<DataFrame>
                 - gr_gap_returns: DataFrame
                 - gr_gap_kruskal: dict
                 - mc_markov_summary: dict
@@ -101,7 +97,7 @@ package Imperfection {
         }
 
         ' Association: each “imperfection” instance owns one results object
-        IntravariableImperfection *-- IntravariableResults
+        Intravariable *-- IntravariableResults
         IntravariableResults *-- IntravariablePlots
     }
 
@@ -110,7 +106,7 @@ package Imperfection {
         ' ----------------------------
         ' Core analysis class
         ' ----------------------------
-        class IntervariableImperfection {
+        class Intervariable {
             .. attributes ..
             - df: DataFrame
             - imperfection: str
@@ -128,7 +124,7 @@ package Imperfection {
             {static} CASE_METRIC_COLS: list
 
             .. operations ..
-            + IntervariableImperfection()
+            + Intervariable()
             + row_statistics()
             + mcar_test()
             + mar_mnar_test()
@@ -157,20 +153,19 @@ package Imperfection {
         package "case" as intervariable_case {}
         package "html_report_generator" as intervariable_html_report_generator {}
 
-        row_statistics --[hidden]up- IntervariableImperfection
-        mcar --[hidden]up- IntervariableImperfection
-        marmnar --[hidden]up- IntervariableImperfection
-        symmetric_correlation --[hidden]up- IntervariableImperfection
-        asymmetric_analysis --[hidden]up- IntervariableImperfection
-        intervariable_case --[hidden]up- IntervariableImperfection
-        intervariable_html_report_generator --[hidden]up- IntervariableImperfection
+        row_statistics --[hidden]up- Intervariable
+        mcar --[hidden]up- Intervariable
+        marmnar --[hidden]up- Intervariable
+        symmetric_correlation --[hidden]up- Intervariable
+        asymmetric_analysis --[hidden]up- Intervariable
+        intervariable_case --[hidden]up- Intervariable
+        intervariable_html_report_generator --[hidden]up- Intervariable
 
         ' ----------------------------
         ' Container for computed tables
         ' ----------------------------
         class IntervariableResults {
             .. attributes ..
-            - rs_case_level_statistics: pl.DataFrame
             - rs_empty_statistics: tuple
             - rs_empty_case_level_statistics: pl.DataFrame
             - mcar_results: dict
@@ -204,7 +199,7 @@ package Imperfection {
         }
 
         ' Association: each “imperfection” instance owns one results object
-        IntervariableImperfection *-- IntervariableResults
+        Intervariable *-- IntervariableResults
         IntervariableResults *-- IntervariablePlots
     }
 
@@ -234,7 +229,6 @@ package Imperfection {
             + interval_statistics()
             + burstiness()
             + interval_autocorrelation()
-            + case_entropy_adherence()
             + case_metrics()
             + run()
             + _compute_intervals()
@@ -244,11 +238,9 @@ package Imperfection {
         ' ----------------------------
         ' Dedicated sub‑package
         ' ----------------------------
-        package interval_statistics {}
         package burstiness {}
         package "case" as irregularity_case {}
 
-        interval_statistics --[hidden]up- Irregularity
         burstiness --[hidden]up- Irregularity
         irregularity_case --[hidden]up- Irregularity
 
@@ -257,11 +249,9 @@ package Imperfection {
         ' ----------------------------
         class IrregularityResults {
             .. attributes ..
-            - ins_case_statistics: pl.DataFrame
             - bu_case_burstiness: pl.DataFrame
             - bu_global_burstiness: pl.DataFrame
             - ia_autocorrelation: pl.DataFrame
-            - ea_case_entropy_adherence: pl.DataFrame
             - cm_case_metrics: pl.DataFrame
             - plots: IrregularityPlots
             .. operations ..
@@ -378,8 +368,8 @@ package Imperfection {
         - missingness_mask: pl.DataFrame
         - mask: pl.DataFrame
         - preliminary: Preliminary
-        - intravariable: IntravariableImperfection
-        - intervariable: IntervariableImperfection
+        - intravariable: Intravariable
+        - intervariable: Intervariable
         - irregularity: Irregularity
         - case_metrics_table: pl.DataFrame
         - group_results: dict
@@ -431,12 +421,23 @@ package Imperfection {
 
     ' Associations for Imperfekt dependencies
     Imperfekt *-- Preliminary
-    Imperfekt *-- IntravariableImperfection
-    Imperfekt *-- IntervariableImperfection
+    Imperfekt *-- Intravariable
+    Imperfekt *-- Intervariable
     Imperfekt *-- Irregularity
 
-    Preliminary -[hidden]right- IntravariableImperfection
-    IntravariableImperfection -[hidden]right- IntervariableImperfection
-    IntervariableImperfection -[hidden]right- Irregularity
+    abstract class Aspect {
+        + ASPECT: str
+        + PER_VARIABLE: bool
+        + generate_html_report()
+        # _store_case_metrics()
+    }
+    Aspect <|-- Preliminary
+    Aspect <|-- Intravariable
+    Aspect <|-- Intervariable
+    Aspect <|-- Irregularity
+
+    Preliminary -[hidden]right- Intravariable
+    Intravariable -[hidden]right- Intervariable
+    Intervariable -[hidden]right- Irregularity
 }
 @enduml

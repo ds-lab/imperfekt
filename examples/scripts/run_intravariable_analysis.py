@@ -20,7 +20,7 @@ vitals_df = pl.read_parquet(data_path / "vitals.parquet")
 vitals_df = vitals_df.filter(pl.col("clock").is_not_null() & pl.col("id").is_not_null())
 print(vitals_df.sample(5))
 
-intravariable = intravariable.IntravariableImperfection(
+intravariable = intravariable.Intravariable(
     df=vitals_df,
     save_path=SAVE_RESULTS_PATH,
     renderer=RENDERER,

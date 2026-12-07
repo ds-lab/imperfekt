@@ -5,9 +5,9 @@ from pathlib import Path
 import polars as pl
 
 from imperfekt.analysis import case_metrics as case_metrics_module
+from imperfekt.analysis.aspect import Aspect
 from imperfekt.analysis.intravariable import (
     autocorrelation,
-    column_statistics,
     date_time_statistics,
     gap_statistics,
     markov_chain_summary,
@@ -42,10 +42,8 @@ class IntravariablePlots:
 class IntravariableResults:
     def __init__(self):
         # Analytical results
-        self.cs_case_level_statistics: pl.DataFrame | None = None
         self.gs_gaps_observation_runs: pl.DataFrame | None = None
         self.gs_gaps_df: dict[str, pl.DataFrame] = {}
-        self.gs_gap_burstiness: dict[str, pl.DataFrame] = {}
         self.gr_gap_returns: pl.DataFrame | None = None
         self.gr_gap_kruskal: dict = {}
         self.mc_markov_summary: dict = {}
@@ -59,7 +57,7 @@ class IntravariableResults:
         self.plots = IntravariablePlots()
 
 
-class IntravariableImperfection:
+class Intravariable(Aspect):
     """
     A class for performing intravariable "imperfection" analysis on a Polars DataFrame. Imperfection refers to missingness, noise etc. things that can be indicated using a binary mask.
     This class provides methods to analyze column completeness, gaps and observation lengths,
@@ -77,7 +75,7 @@ class IntravariableImperfection:
         save_path (Path): Path to save the results. If None, results are not saved.
         renderer (str): Renderer for visualizations. Defaults to "notebook_connected".
     Methods:
-        column_statistics(threshold: float = 5, save_results: bool = True):
+        column_statistics(save_results: bool = True):
             Analyzes the completeness of each column in the DataFrame and generates visualizations.
         gap_statistics(save_results: bool = True, gap_and_return_bins: list = None):
             Analyzes gaps and observation lengths, and extracts gap and return values for each column.
@@ -92,7 +90,7 @@ class IntravariableImperfection:
         run(save_results: bool = True, gap_and_return_bins: list = None, window_size: timedelta = timedelta(minutes=5), window_location: str = "both"):
             Runs all analyses in sequence.
     Usage:
-        intravariable_imperfection = IntravariableImperfection(
+        intravariable = Intravariable(
             df=your_dataframe,
             id_col="your_id_column",
             clock_col="your_clock_column",
@@ -101,10 +99,13 @@ class IntravariableImperfection:
             save_path=Path("path/to/save/results"),
             renderer="notebook_connected"  # Specify the renderer for visualizations
         )
-        intravariable_imperfection.run(save_results=True)
+        intravariable.run(save_results=True)
     """
 
     # --- Class-level configuration ---------------------------------------------
+
+    ASPECT = "intravariable"
+    PER_VARIABLE = True
 
     # Canonical case-level intravariable metrics, one row per (case, variable).
     CASE_METRIC_COLS: list[str] = [
@@ -135,63 +136,36 @@ class IntravariableImperfection:
         plausibility_missing_as: str = "ignore",
         plausibility_reference_ranges: dict | None = None,
     ):
-        if not renderer and not save_path:
-            pretty_printing.rich_warning(
-                "⚠️ No renderer or save_path provided. "
-                "Visualizations will not be displayed or saved."
-            )
-        # Dataframe that will be analyzed
-        self.df = df
-        # Relevant columns for the analysis
-        self.id_col = id_col
-        self.clock_col = clock_col
-        self.clock_no_col = clock_no_col
-        self._generate_clock_no_col()
-        self.cols = cols or [c for c in df.columns if c not in {id_col, clock_col, clock_no_col}]
+        super().__init__(
+            df=df,
+            id_col=id_col,
+            clock_col=clock_col,
+            clock_no_col=clock_no_col,
+            cols=cols,
+            save_path=save_path,
+            plot_library=plot_library,
+            renderer=renderer,
+        )
         self.alpha = alpha
 
         # Binary indicator mask for imperfection
         self.imperfection = imperfection
         if mask_df is not None:
             self.mask = mask_df
-        elif imperfection == "missingness":
-            self.mask = masking.create_missingness_mask(
-                df=self.df,
-                id_col=id_col,
-                clock_col=clock_col,
-                clock_no_col=clock_no_col,
-                cols=self.cols,
-            )
-        elif imperfection == "plausibility":
-            self.mask = masking.create_plausibility_mask(
-                df=self.df,
-                id_col=self.id_col,
-                clock_col=self.clock_col,
-                clock_no_col=self.clock_no_col,
-                cols=self.cols,
-                method=plausibility_method,
-                threshold=plausibility_threshold,
-                scope=plausibility_scope,
-                missing_as=plausibility_missing_as,
-                reference_ranges=plausibility_reference_ranges,
-            )
         else:
-            raise ValueError(
-                f"Unsupported imperfection type: {imperfection!r}. "
-                "Supported types: 'missingness', 'plausibility'."
+            self.mask = masking.build_mask(
+                self.df,
+                imperfection,
+                self.id_col,
+                self.clock_col,
+                self.clock_no_col,
+                self.cols,
+                plausibility_method=plausibility_method,
+                plausibility_threshold=plausibility_threshold,
+                plausibility_scope=plausibility_scope,
+                plausibility_missing_as=plausibility_missing_as,
+                plausibility_reference_ranges=plausibility_reference_ranges,
             )
-
-        # Result persistence
-        self.save_path = Path(save_path) if save_path else None
-
-        # Plotting library
-        if plot_library not in ["matplotlib", "plotly"]:
-            raise ValueError(
-                f"Unsupported plot library: {plot_library}. Supported libraries: 'matplotlib', 'plotly'."
-            )
-        self.plot_library = plot_library
-        # Plotly rendering
-        self.renderer = renderer
 
         # Results
         self.results = IntravariableResults()
@@ -202,41 +176,34 @@ class IntravariableImperfection:
         self.gr_gap_and_return_bins = None
         self.ac_autocorrelation_lags = None
 
-    def column_statistics(self, threshold: float = 5, save_results: bool = True):
-        """Analyzes the completeness of each column in the DataFrame and generate visualizations.
+    def column_statistics(self, save_results: bool = True):
+        """Plots the per-case imperfection percentage (indicated_pct) of each column.
+
+        The values come from results.cm_case_metrics, which is computed here (without saving)
+        if case_metrics() has not run yet.
 
         Parameters:
-            threshold (float): The threshold percentage for imperfection to consider a column as incomplete.
-            save_results (bool): Whether to save the results to files.
+            save_results (bool): Whether to save the plots to files.
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining.
+            self: Returns the instance of Intravariable for method chaining.
         """
         new_path_level_name = "column_statistics"
         if self.save_path and save_results:
             path = self.save_path / new_path_level_name
             path.mkdir(parents=True, exist_ok=True)
 
-        self.results.cs_case_level_statistics = (
-            column_statistics.analyze_column_imperfection_per_id(
-                mask_df=self.mask,
-                cols=self.cols,
-                id_col=self.id_col,
-                clock_col=self.clock_col,
-                clock_no_col=self.clock_no_col,
-                threshold=threshold,
-                save_path=self._path(f"{new_path_level_name}/column_statistics_per_id.csv"),
-                save_results=save_results,
-            )
-        )
+        if self.results.cm_case_metrics is None:
+            self.case_metrics(save_results=False)
 
         for c in self.cols:
             if self.renderer:
                 print(f"Imperfection distribution for {c} per ID:")
+            per_case = self.results.cm_case_metrics.filter(pl.col("variable") == c)
 
             hist_fig = visualization_utils.plot_histogram(
-                self.results.cs_case_level_statistics,
-                x=f"{c}_indicated_pct",
+                per_case,
+                x="indicated_pct",
                 title=f"{c} Imperfection Distribution (per ID)",
                 xaxis_title=f"{c} Imperfection Percentage",
                 yaxis_title="#Cases",
@@ -250,8 +217,8 @@ class IntravariableImperfection:
             self.results.plots.cs_imperfection_histogram[c] = hist_fig
 
             box_fig = visualization_utils.plot_boxplot(
-                self.results.cs_case_level_statistics,
-                y=f"{c}_indicated_pct",
+                per_case,
+                y="indicated_pct",
                 title=f"{c} Imperfection Boxplot (per ID)",
                 yaxis_title=f"{c} Imperfection Percentage",
                 library=self.plot_library,
@@ -270,9 +237,8 @@ class IntravariableImperfection:
             save_results (bool): Whether to save the results to files.
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining. Updates the following attributes:
+            self: Returns the instance of Intravariable for method chaining. Updates the following attributes:
                 results.gs_gaps_observation_runs (pl.DataFrame): DataFrame containing gaps and observation lengths.
-                results.gs_gap_burstiness (dict): Per-column gap burstiness summary.
         """
         # Get gap and observation runs (and lengths) for each column, shape: (id_col, variable, count_clock_no, time_length, run_start_clock, run_end_clock)
         self.results.gs_gaps_observation_runs = gap_statistics.analyze_gap_lengths(
@@ -302,11 +268,6 @@ class IntravariableImperfection:
             self.results.gs_gaps_df[c] = gaps_df
             self.results.plots.gs_gap_lengths_violin[c] = gap_length_violin
 
-            self.results.gs_gap_burstiness[c] = gap_statistics.compute_gap_burstiness(
-                gaps_df=gaps_df,
-                id_col=self.id_col,
-            )
-
         return self
 
     def gap_returns(
@@ -321,7 +282,7 @@ class IntravariableImperfection:
             gap_and_return_bins (list | None): Bins for gap and return analysis. E.g., quartiles ([0.25, 0.5, 0.75]), default is 0.125 bins if None.
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining.
+            self: Returns the instance of Intravariable for method chaining.
         """
         # Get the return value for each gap and column, shape: same as gs_gaps_observation_runs + return_value, return_time, clock_no of return
         self.results.gr_gap_returns = gap_statistics.extract_gap_return_values(
@@ -372,7 +333,7 @@ class IntravariableImperfection:
             save_results (bool): Whether to save the results to files.
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining.
+            self: Returns the instance of Intravariable for method chaining.
         """
         new_path_level_name = "markov_chain_summary"
         if self.save_path and save_results:
@@ -427,7 +388,7 @@ class IntravariableImperfection:
             stl_period (int): Seasonal period for decomposition (default: 7).
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining.
+            self: Returns the instance of Intravariable for method chaining.
         """
         self.ac_autocorrelation_lags = lags
         new_path_level_name = "autocorrelation"
@@ -489,7 +450,7 @@ class IntravariableImperfection:
         and should be used for inference instead.
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining.
+            self: Returns the instance of Intravariable for method chaining.
         """
         self.ws_window_size = window_size
         self.ws_window_location = window_location
@@ -593,7 +554,7 @@ class IntravariableImperfection:
             save_results (bool): Whether to save the results to files.
 
         Returns:
-            self: Returns the instance of IntravariableImperfection for method chaining.
+            self: Returns the instance of Intravariable for method chaining.
         """
         new_path_level_name = "date_time_statistics"
         if self.save_path and save_results:
@@ -640,8 +601,9 @@ class IntravariableImperfection:
         bin_resolution_seconds: float = 60.0,
         adherence_tolerance: float = 0.5,
         min_intervals: int = 2,
+        extended: bool = False,
         save_results: bool = True,
-    ) -> "IntravariableImperfection":
+    ) -> "Intravariable":
         """
         Compute the case-level intravariable imperfection metrics, one row per (case, variable).
 
@@ -659,6 +621,9 @@ class IntravariableImperfection:
                                  normalized by log2 of the number of distinct gap bins
                                  (null for fewer than min_intervals gaps)
 
+        With ``extended=True`` the table also has ``gap_cv`` and ``gap_qcod`` (dispersion of
+        the gap lengths).
+
         Strata are not part of this method: pass ``imperfekt.case_metrics`` output to
         ``imperfekt.stratify``.
 
@@ -669,17 +634,12 @@ class IntravariableImperfection:
             bin_resolution_seconds (float): Bin width for entropy/adherence computation.
             adherence_tolerance (float): Fractional tolerance for gap adherence rate.
             min_intervals (int): Minimum number of gaps for entropy and adherence.
+            extended (bool): Also compute gap_cv and gap_qcod.
             save_results (bool): Whether to save CSVs to save_path.
 
         Returns:
             self: Supports method chaining.
         """
-        new_path_level_name = "case_metrics"
-        path = None
-        if self.save_path and save_results:
-            path = self.save_path / new_path_level_name
-            path.mkdir(parents=True, exist_ok=True)
-
         base = case_module.case_metrics(
             mask=self.mask,
             cols=self.cols,
@@ -689,15 +649,15 @@ class IntravariableImperfection:
             bin_resolution_seconds=bin_resolution_seconds,
             adherence_tolerance=adherence_tolerance,
             min_intervals=min_intervals,
+            extended=extended,
         )
-        self.results.cm_case_metrics = base.select(
-            [self.id_col, "variable", *self.CASE_METRIC_COLS]
+        selected = [
+            *self.CASE_METRIC_COLS,
+            *(sorted(case_metrics_module.EXTENDED_METRICS) if extended else []),
+        ]
+        self._store_case_metrics(
+            base.select([self.id_col, "variable", *selected]), save_results
         )
-        if save_results and path:
-            self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
-            case_metrics_module.write_case_summary(
-                self.results.cm_case_metrics, "intravariable", self.id_col, True, path
-            )
         return self
 
     def run(
@@ -720,7 +680,19 @@ class IntravariableImperfection:
             adherence_tolerance (float): Fractional tolerance for gap adherence rate.
             window_size (timedelta): Size of the temporal window for the analysis of observations around Imperfect values.
             window_location (str): Location of the temporal window ('before', 'after', 'both').
+
+        Returns:
+            self: Supports method chaining. A failing analysis is reported and skipped.
         """
+        try:
+            self.case_metrics(
+                bin_resolution_seconds=bin_resolution_seconds,
+                adherence_tolerance=adherence_tolerance,
+                save_results=save_results,
+            )
+        except Exception as e:
+            print(traceback.format_exc())
+            pretty_printing.rich_error(f"Error in case metrics: {e}")
         try:
             self.column_statistics(save_results=save_results)
         except Exception as e:
@@ -760,50 +732,14 @@ class IntravariableImperfection:
         except Exception as e:
             print(traceback.format_exc())
             pretty_printing.rich_error(f"Error in autocorrelation analysis: {e}")
-        try:
-            self.case_metrics(
-                bin_resolution_seconds=bin_resolution_seconds,
-                adherence_tolerance=adherence_tolerance,
-                save_results=save_results,
-            )
-        except Exception as e:
-            print(traceback.format_exc())
-            pretty_printing.rich_error(f"Error in case metrics: {e}")
+        return self
 
-    def generate_html_report(
-        self, report_path: str = "intravariable_report.html", title: str | None = None
-    ):
-        """Generates an HTML report from the analysis results."""
-        if not self.save_path:
-            pretty_printing.rich_warning("⚠️ Cannot generate report without a save_path.")
-            return
-        else:
-            self.save_path = Path(self.save_path)
-            self.save_path.mkdir(parents=True, exist_ok=True)
-
+    def _report_generator(self):
         from imperfekt.analysis.intravariable.html_report_generator import (
             IntravariableHTMLReportGenerator,
         )
 
-        # Create report generator and generate report
-        report_generator = IntravariableHTMLReportGenerator(self)
-        full_report_path = report_generator.generate_report(report_path, title=title)
-
-        pretty_printing.rich_info(f"✅ Report generated at [green]{full_report_path}[/green]")
-
-    def _path(self, subpath: str) -> Path | None:
-        """Generates a full path for saving results."""
-        if self.save_path:
-            return self.save_path / subpath
-        return None
-
-    def _generate_clock_no_col(self):
-        """Generates the clock_no_col if it does not exist in the DataFrame."""
-        self.df = self.df.sort([self.id_col, self.clock_col])
-        if self.clock_no_col not in self.df.columns:
-            self.df = self.df.with_columns(
-                pl.cum_count(self.id_col).over(self.id_col).alias(self.clock_no_col)
-            )
+        return IntravariableHTMLReportGenerator(self)
 
 
 if __name__ == "__main__":
@@ -863,7 +799,7 @@ if __name__ == "__main__":
         orient="row",
     )
 
-    intravariable_imperfection = IntravariableImperfection(
+    intravariable = Intravariable(
         df=df,
         id_col="patient",
         clock_col="time",
@@ -873,7 +809,7 @@ if __name__ == "__main__":
         cols=["heartrate", "blood_pressure"],
     )
 
-    intravariable_imperfection.run(save_results=True)
+    intravariable.run(save_results=True)
 
     # Generate HTML report
-    intravariable_imperfection.generate_html_report("test_report.html")
+    intravariable.generate_html_report("test_report.html")

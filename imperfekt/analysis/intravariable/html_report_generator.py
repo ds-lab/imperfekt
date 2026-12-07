@@ -24,7 +24,7 @@ class IntravariableHTMLReportGenerator:
         Initialize the report generator.
 
         Args:
-            analysis_instance: The IntravariableImperfection instance containing results
+            analysis_instance: The Intravariable instance containing results
         """
         self.analysis = analysis_instance
 
@@ -110,14 +110,18 @@ class IntravariableHTMLReportGenerator:
 
     def _generate_column_statistics_section(self) -> str:
         """Generates the column statistics section."""
-        if self.analysis.results.cs_case_level_statistics is None:
+        if self.analysis.results.cm_case_metrics is None:
             return self._generate_empty_section(
                 "📊 Column Statistics", "No column statistics available"
             )
 
         try:
             case_level_table_html = (
-                self.analysis.results.cs_case_level_statistics.to_pandas()
+                self.analysis.results.cm_case_metrics.pivot(
+                    on="variable", index=self.analysis.id_col, values="indicated_pct"
+                )
+                .drop(self.analysis.id_col)
+                .to_pandas()
                 .describe()
                 .to_html(
                     index=True,
@@ -518,7 +522,7 @@ class IntravariableHTMLReportGenerator:
             <div class="section-content">
                 <div class="info">
                     <strong>What this shows:</strong>
-                    <p>This section models imperfections as a Markov chain. Heatmaps present the transition matrix for each column:</p>
+                    <p>This section models imperfections as a Markov chain. Heatmaps present the transition matrix for each column, pooled over cases with every case weighted equally:</p>
                     <ul>
                         <li>Probabilities of moving from indicated/imperfect values to observed values (and vice versa) are shown.</li>
                         <li>This highlights persistence or switching patterns of imperfections over time.</li>

@@ -5,8 +5,6 @@ import numpy as np
 import plotly.graph_objects as go
 import polars as pl
 
-from imperfekt.analysis.utils import pretty_printing
-
 
 def markov_chain_summary(
     mask_df: pl.DataFrame,
@@ -24,6 +22,11 @@ def markov_chain_summary(
     in a time-ordered sequence for each ID, and returns the transition matrix,
     transition counts, steady-state distribution, and labels for the states.
 
+    The matrix is pooled over cases, every case weighted equally: each transition of a case
+    counts 1 / (the case's number of transitions), so a case with 200 slots weighs as much
+    as one with 3. Rows are then normalized. The counts are the raw, unweighted ones, and the
+    steady state is computed from the weighted matrix.
+
     Parameters:
         mask_df (pl.DataFrame): DataFrame with a mask indicating imperfect values (1=missing/noisy/indicated, 0=observed/normal).
         col (str): Column to analyze.
@@ -33,7 +36,7 @@ def markov_chain_summary(
 
     Returns:
         dict: A dictionary containing:
-            - transition_matrix: Transition probabilities between states.
+            - transition_matrix: Transition probabilities between states (case-weighted).
                 Transition Matrix (rows: from, cols: to):
                     [[0.95 0.05]
                     [0.20 0.80]]
@@ -41,7 +44,7 @@ def markov_chain_summary(
                     0.05: If a value is observed, there’s a 5% chance the next value is imperfect.
                     0.20: If a value is imperfect, there’s a 20% chance the next value is observed.
                     0.80: If a value is imperfect, there’s an 80% chance the next value is also imperfect.
-            - transition_counts: Counts of transitions between states.
+            - transition_counts: Raw (unweighted) counts of transitions between states.
             - steady_state: Steady-state distribution of the Markov chain.
                 Steady-state probabilities (Observed, Imperfect):
                     [0.85, 0.15]
@@ -64,16 +67,22 @@ def markov_chain_summary(
     # Always build the 2x2 count matrix over the states {0, 1}; states that never occur
     # (e.g. a column that is never missing) stay 0.
     transition_counts = np.zeros((2, 2), dtype=int)
-    for cur, nxt, n in (
-        transitions_df.group_by("current_state", "next_state").agg(pl.len().alias("n")).iter_rows()
-    ):
-        transition_counts[int(cur), int(nxt)] = n
+    weighted_counts = np.zeros((2, 2))
+    per_case = transitions_df.group_by(id_col, "current_state", "next_state").agg(
+        pl.len().alias("n")
+    )
+    per_case = per_case.with_columns((pl.col("n") / pl.col("n").sum().over(id_col)).alias("weight"))
+    for cur, nxt, n, weight in per_case.select(
+        "current_state", "next_state", "n", "weight"
+    ).iter_rows():
+        transition_counts[int(cur), int(nxt)] += n
+        weighted_counts[int(cur), int(nxt)] += weight
 
     # Normalize rows -> transition probabilities. A state without outgoing transitions has no
     # defined probabilities (NaN, not 0).
-    row_sums = transition_counts.sum(axis=1, keepdims=True)
+    row_sums = weighted_counts.sum(axis=1, keepdims=True)
     with np.errstate(divide="ignore", invalid="ignore"):
-        transition_matrix = np.where(row_sums > 0, transition_counts / row_sums, np.nan)
+        transition_matrix = np.where(row_sums > 0, weighted_counts / row_sums, np.nan)
 
     # Calculate steady-state distribution (undefined if any row is undefined)
     if np.isnan(transition_matrix).any():
@@ -106,110 +115,6 @@ def markov_chain_summary(
         "steady_state": steady_state,
         "labels": labels,
     }
-
-
-def compute_case_markov_p11(
-    mask_df: pl.DataFrame,
-    cols: list,
-    id_col: str = "id",
-    clock_no_col: str = "clock_no",
-    min_observations: int = 10,
-) -> pl.DataFrame:
-    """
-    Compute per-case, per-variable Markov persistence probability P(1→1).
-
-    P(1→1) is the probability that imperfection at time t is followed by
-    imperfection at t+1. High values indicate clustered / persistent imperfection;
-    low values indicate isolated, scattered imperfect observations.
-
-    Cases with fewer than min_observations observations receive null.
-
-    Parameters:
-        mask_df (pl.DataFrame): Binary mask (1=imperfect, 0=observed) with columns
-                                [id_col, clock_no_col, ...variable cols...].
-        cols (list): Variable columns to compute P(1→1) for.
-        id_col (str): Case identifier column.
-        clock_no_col (str): Integer time-ordering column.
-        min_observations (int): Minimum observations per case for a valid estimate.
-
-    Returns:
-        pl.DataFrame: One row per (id_col, variable) with columns:
-            id_col, variable, mc_p11 (float in [0, 1] or null).
-    """
-    long = (
-        mask_df.sort([id_col, clock_no_col])
-        .unpivot(
-            index=[id_col, clock_no_col],
-            on=cols,
-            variable_name="variable",
-            value_name="state",
-        )
-        .with_columns(
-            pl.col("state")
-            .shift(-1)
-            .over([id_col, "variable"])
-            .alias("next_state")  # get next state for case x variable
-        )
-        .filter(pl.col("next_state").is_not_null())
-    )
-
-    obs_counts = (
-        mask_df.group_by(id_col).agg(
-            pl.len().alias("_n_obs")
-        )  # necessary to later check if we have enough observations to compute a valid P(1→1)
-    )
-
-    # obs_count should be greater min_observations for all cases, otherwise abort here
-    if obs_counts.select(pl.col("_n_obs").min()).item() < min_observations:
-        pretty_printing.rich_warning(
-            f"⚠️ All cases have fewer than {min_observations} observations. Cannot compute valid P(1→1) estimates. Returning empty DataFrame."
-        )
-        id_dtype = mask_df.schema[id_col]
-        return pl.DataFrame(
-            {id_col: [], "variable": [], "mc_p11": []},
-            schema={id_col: id_dtype, "variable": pl.String, "mc_p11": pl.Float64},
-        )
-
-    transitions_11 = (
-        long.filter((pl.col("state") == 1) & (pl.col("next_state") == 1))  # both indicated
-        .group_by([id_col, "variable"])
-        .agg(
-            pl.len().alias("_n11")
-        )  # rows where we have an indicated value at time t followed by an indicated value at t+1
-    )
-
-    transitions_1x = (
-        long.filter(pl.col("state") == 1)
-        .group_by([id_col, "variable"])
-        .agg(
-            pl.len().alias("_n1x")
-        )  # rows where we have an indicated value at time t, regardless of next state
-    )
-
-    all_pairs = (
-        mask_df.select(id_col)
-        .unique()
-        .join(pl.DataFrame({"variable": cols}), how="cross")
-        .sort(
-            [id_col, "variable"]
-        )  # ensure all (id, variable) pairs are present, even those with no transitions
-    )
-
-    result = (
-        all_pairs.join(obs_counts, on=id_col, how="left")
-        .join(transitions_1x, on=[id_col, "variable"], how="left")
-        .join(transitions_11, on=[id_col, "variable"], how="left")
-        .with_columns(
-            pl.when(pl.col("_n_obs").ge(min_observations) & pl.col("_n1x").gt(0))
-            .then(pl.col("_n11").fill_null(0).cast(pl.Float64) / pl.col("_n1x").cast(pl.Float64))
-            .otherwise(None)  #
-            .alias("mc_p11")
-        )
-        .select([id_col, "variable", "mc_p11"])
-        .sort([id_col, "variable"])
-    )
-
-    return result
 
 
 def plot_markov_heatmap(

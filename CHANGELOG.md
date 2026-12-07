@@ -4,8 +4,16 @@
 
 ### Breaking
 
+- **`IntravariableImperfection` is now `Intravariable`, `IntervariableImperfection` is now
+  `Intervariable`.** No aliases.
+- **`run()` of `Preliminary` takes `save_results` first** (`run(save_results, lags, use)`). All
+  four aspects' `run()` return `self` and report a failing sub-analysis with an error panel
+  instead of stopping (`Preliminary` and `Intervariable` included).
+- **`Irregularity` sorts its frame by (id, clock) and adds `clock_no`** like the other aspects;
+  it has the new parameter `clock_no_col`. Its `df` and `save_path` are converted the same way.
+- **`generate_html_report()` of `Irregularity` warns** instead of not existing.
 - **The pooled `*_summary.csv` files and `_build_summary()` are removed** from
-  `IntravariableImperfection`, `IntervariableImperfection` and `Irregularity`. The cohort
+  `Intravariable`, `Intervariable` and `Irregularity`. The cohort
   figures now come from the case-level metrics, where every case counts equally
   (`imperfekt.summarize`, see below). The individual test results (Kruskal-Wallis, Mann-Whitney,
   Markov, MCAR, MAR/MNAR, symmetric correlation) are still written to their own files.
@@ -17,13 +25,39 @@
   `gs_gap_dominant` (and `compute_gap_dominant_length`), `rs_overall_statistics` (and
   `analyze_row_imperfection`), `ins_global_statistics` (and `compute_global_interval_statistics`).
   The HTML reports no longer show the overall tables; their case-level parts remain.
-- **`IntravariableImperfection.gap_statistics()` no longer takes `bin_resolution_seconds` and
+- **`Intravariable.gap_statistics()` no longer takes `bin_resolution_seconds` and
   `adherence_tolerance`**, and `gs_bin_resolution_seconds` / `gs_adherence_tolerance` are removed.
   `case_metrics()` still takes them.
 - **`entropy_adherence` returns an additional `dominant_seconds` column.**
+- **One case table per aspect:** `cs_case_level_statistics` (and `analyze_column_imperfection_per_id`,
+  the `threshold` parameter of `column_statistics()`), `rs_case_level_statistics` (and
+  `analyze_row_imperfection_per_id`), `ins_case_statistics` (and `compute_case_interval_statistics`)
+  and `ea_case_entropy_adherence` (with `Irregularity.case_entropy_adherence()` and
+  `compute_case_interval_entropy_adherence`) are removed. Use `results.cm_case_metrics`.
+  `column_statistics()`, `row_statistics()` and `interval_statistics()` still draw their plots,
+  now from `cm_case_metrics`, which they compute (without saving) if it is missing; their
+  per-case CSVs are gone. The HTML reports read `cm_case_metrics` as well.
+- **The Markov transition matrix is case-weighted:** every case's transitions count
+  1 / (its number of transitions), so the matrix is pooled over cases with every case weighted
+  equally. `transition_counts` stays the raw count; `steady_state` comes from the weighted matrix.
+  `compute_case_markov_p11` is removed (unused).
+- **`Irregularity.run()` no longer calls `burstiness()`;** call it explicitly. `bu_global_burstiness`
+  is one row (`n_cases`, `median`, `mean`) over the cases' burstiness coefficients with at least
+  3 intervals, instead of a pooled coefficient. `gs_gap_burstiness` and `compute_gap_burstiness`
+  are removed.
 
 ### Added
 
+- `imperfekt.analysis.aspect.Aspect`, the base class of `Preliminary`, `Intravariable`,
+  `Intervariable` and `Irregularity` (input preparation, paths, case-metrics persistence, HTML
+  report).
+- `imperfekt.analysis.utils.masking.build_mask`, the single place that builds the missingness or
+  plausibility mask.
+- **`case_metrics(..., extended=True)`** (on `imperfekt.case_metrics`, `Imperfekt.case_metrics`,
+  `Intravariable.case_metrics` and `intravariable.case.case_metrics`) adds `gap_cv`
+  and `gap_qcod`, the dispersion of each case's gap lengths. Default output is unchanged.
+  `EXTENDED_METRICS` lists them; `stratify` ignores them, `compare_groups` and `summarize` include
+  them when present.
 - **`imperfekt.summarize(case_long)`** describes the whole cohort from the long case-metrics
   table: one row per (aspect, variable, metric) with `n`, `n_defined`, `pct_defined`, `mean`,
   `std`, `median`, `q25`, `q75`, `min`, `max`, `whisker_low` and `whisker_high`. It is the group

@@ -17,6 +17,10 @@ LEVEL_METRICS = frozenset(
     }
 )
 
+# Optional metrics, only computed with ``extended=True``. stratify leaves them out so the
+# strata do not depend on the flag.
+EXTENDED_METRICS = frozenset({"gap_cv", "gap_qcod"})
+
 
 def case_metrics(
     df: pl.DataFrame,
@@ -39,6 +43,7 @@ def case_metrics(
     min_obs_spread: int = 2,
     min_obs_slope: int = 2,
     slope_time_unit: str = "hour",
+    extended: bool = False,
     mask: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """
@@ -70,7 +75,7 @@ def case_metrics(
         plausibility_missing_as (str): How to treat originally-missing values in the mask.
         plausibility_reference_ranges (dict | None): Hard domain bounds per column.
         intervariable_rows (str): ``"occasions"`` (default) or ``"all"``; see
-            IntervariableImperfection.
+            Intervariable.
         include_observed_values (bool): Include the preliminary aspect (metrics of the
             observed values rather than of the imperfection).
         bin_resolution_seconds (float): Bin width for entropy/adherence of gaps and intervals.
@@ -79,6 +84,8 @@ def case_metrics(
         min_obs_spread (int): Minimum observations for value_iqr.
         min_obs_slope (int): Minimum observations for value_slope.
         slope_time_unit (str): Time unit of value_slope.
+        extended (bool): Add the optional metrics ``gap_cv`` and ``gap_qcod`` (intravariable,
+            dispersion of the gap lengths).
         mask (pl.DataFrame | None): Precomputed imperfection mask, row-aligned with ``df`` and
             sorted by id and clock, used instead of building one from ``imperfection``.
 
@@ -96,26 +103,19 @@ def case_metrics(
     cols = cols or [c for c in df.columns if c not in {id_col, clock_col, clock_no_col}]
 
     if mask is None:
-        if imperfection == "missingness":
-            mask = masking.create_missingness_mask(df, id_col, clock_no_col, clock_col, cols)
-        elif imperfection == "plausibility":
-            mask = masking.create_plausibility_mask(
-                df=df,
-                id_col=id_col,
-                clock_col=clock_col,
-                clock_no_col=clock_no_col,
-                cols=cols,
-                method=plausibility_method,
-                threshold=plausibility_threshold,
-                scope=plausibility_scope,
-                missing_as=plausibility_missing_as,
-                reference_ranges=plausibility_reference_ranges,
-            )
-        else:
-            raise ValueError(
-                f"Unsupported imperfection type: {imperfection!r}. "
-                "Supported types: 'missingness', 'plausibility'."
-            )
+        mask = masking.build_mask(
+            df,
+            imperfection,
+            id_col,
+            clock_col,
+            clock_no_col,
+            cols,
+            plausibility_method=plausibility_method,
+            plausibility_threshold=plausibility_threshold,
+            plausibility_scope=plausibility_scope,
+            plausibility_missing_as=plausibility_missing_as,
+            plausibility_reference_ranges=plausibility_reference_ranges,
+        )
 
     case_ids = df[id_col].unique().sort()
 
@@ -138,6 +138,7 @@ def case_metrics(
                 bin_resolution_seconds=bin_resolution_seconds,
                 adherence_tolerance=adherence_tolerance,
                 min_intervals=min_intervals,
+                extended=extended,
             ),
             True,
         ),

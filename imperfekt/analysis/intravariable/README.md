@@ -24,7 +24,7 @@ This module provides a comprehensive suite of analyses for examining **intravari
 
 ## Overview
 
-The `IntravariableImperfection` class analyzes imperfection patterns **within individual variables** over time. It addresses questions such as:
+The `Intravariable` class analyzes imperfection patterns **within individual variables** over time. It addresses questions such as:
 
 - How prevalent is imperfection in each variable?
 - Do imperfect values cluster together (temporal autocorrelation)?
@@ -37,7 +37,7 @@ The `IntravariableImperfection` class analyzes imperfection patterns **within in
 ## Class Structure
 
 ```
-IntravariableImperfection
+Intravariable
 ├── Parameters (constructor)
 │   ├── df: pl.DataFrame              # Original data
 │   ├── imperfection: str             # Type of imperfection (optional, default: "missingness")
@@ -52,7 +52,7 @@ IntravariableImperfection
 │   └── renderer: str                 # Plotly renderer (optional, default: "notebook_connected")
 │
 ├── Methods
-│   ├── column_statistics()           # Imperfection prevalence per column
+│   ├── column_statistics()           # Plots of the per-case imperfection percentage
 │   ├── gap_statistics()              # Gap lengths and return values
 │   ├── markov_chain_summary()        # Transition probabilities
 │   ├── autocorrelation()             # Temporal autocorrelation of imperfection
@@ -63,10 +63,8 @@ IntravariableImperfection
 │   └── generate_html_report()        # Create HTML summary
 │
 └── results: IntravariableResults
-    ├── cs_case_level_statistics: pl.DataFrame
     ├── gs_gaps_observation_runs: pl.DataFrame
     ├── gs_gaps_df: dict[str, pl.DataFrame]
-    ├── gs_gap_burstiness: dict[str, pl.DataFrame]   # per-column gap burstiness summary
     ├── gr_gap_returns: pl.DataFrame
     ├── gr_gap_kruskal: dict
     ├── mc_markov_summary: dict
@@ -84,22 +82,7 @@ IntravariableImperfection
 
 ### 1. Column Statistics (`column_statistics`)
 
-Quantifies the prevalence of imperfection for each variable at the case (ID) level.
-
-**Library**: [Polars](https://docs.pola.rs/)
-
-#### Metrics Computed
-
-| Metric | Description |
-|--------|-------------|
-| `indicated_count` | Number of imperfect values |
-| `indicated_pct` | Percentage of imperfect values: $\frac{indicated\_count}{n} \times 100$ |
-| `non_indicated_count` | Number of non-imperfect values |
-| `above_threshold` | Boolean flag if imperfection exceeds threshold (default: 5%) |
-
-#### Case-Level Analysis
-
-Computes the same metrics grouped by `id_col`, useful for identifying cases with unusually high imperfection rates.
+Plots the prevalence of imperfection for each variable at the case (ID) level: the per-case `indicated_pct` (percentage of imperfect values, $\frac{indicated\_count}{n} \times 100$) from `results.cm_case_metrics`, as histogram and boxplot per variable. The method computes the table if `case_metrics()` has not run yet.
 
 #### Visualization
 
@@ -210,10 +193,11 @@ $$
 Where $P_{ij} = P(X_{t+1} = j \mid X_t = i)$ is estimated as:
 
 $$
-\hat{P}_{ij} = \frac{n_{ij}}{\sum_{k} n_{ik}}
+\hat{P}_{ij} = \frac{\sum_c w_c\, n_{c,ij}}{\sum_k \sum_c w_c\, n_{c,ik}}, \qquad w_c = \frac{1}{\sum_{i,j} n_{c,ij}}
 $$
 
-- $n_{ij}$ = count of transitions from state $i$ to state $j$
+- $n_{c,ij}$ = count of transitions from state $i$ to state $j$ in case $c$
+- The matrix is pooled over cases, every case weighted equally: each transition of a case counts $1/(\text{its number of transitions})$, so a case with 200 slots weighs as much as one with 3. `transition_counts` stays the raw count, and the steady state comes from the weighted matrix.
 
 #### Steady-State Distribution
 
@@ -338,7 +322,7 @@ Analyzes imperfection patterns by calendar/clock time to detect **provider-level
 Computes the canonical case-level intravariable metrics — one row per (case × variable) —
 stored in `results.cm_case_metrics`.
 
-Independent of `column_statistics()` and `gap_statistics()`; it neither needs nor runs them.
+Independent of `column_statistics()` and `gap_statistics()`; it neither needs nor runs them. `column_statistics()` plots from this table and computes it itself if it is missing.
 
 #### Metrics
 
@@ -376,6 +360,7 @@ of it there is, which is why it has no "more imperfect" direction.
 | `bin_resolution_seconds` | 60.0 | Bin width for entropy/adherence computation |
 | `adherence_tolerance` | 0.5 | Fractional tolerance $\epsilon$ for `gap_adh_rate` |
 | `min_intervals` | 2 | Minimum gaps for `gap_adh_rate` and `gap_entropy` |
+| `extended` | `False` | Also compute `gap_cv` and `gap_qcod` (σ/μ and quartile coefficient of dispersion of the gap lengths; null below two gaps for `gap_cv`). Not used by `stratify` |
 | `save_results` | `True` | Write CSVs to `save_path`, including `case_summary.csv` (`imperfekt.summarize` of the table) |
 
 #### Strata
@@ -398,7 +383,7 @@ applying external thresholds and the `Q_*` labels are described in
 import polars as pl
 from pathlib import Path
 from datetime import timedelta
-from imperfekt.analysis.intravariable import IntravariableImperfection
+from imperfekt.analysis.intravariable import Intravariable
 
 # Load your data
 df = pl.DataFrame(
@@ -419,7 +404,7 @@ df = pl.DataFrame(
 ).with_columns(pl.col("time").str.strptime(pl.Datetime, format="%Y-%m-%d %H:%M"))
 
 # Initialize analysis
-analysis = IntravariableImperfection(
+analysis = Intravariable(
     df=df,
     imperfection="missingness",
     id_col="patient",

@@ -50,9 +50,9 @@ def test_lag_quantile_plot_matches_bins(monkeypatch):
 
 
 def test_mnar_dataset_is_detected():
-    from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
+    from imperfekt.analysis.intervariable.intervariable import Intervariable
 
-    iv = IntervariableImperfection(df=datasets.mnar_df(n_cases=40), save_path=None, renderer=None)
+    iv = Intervariable(df=datasets.mnar_df(n_cases=40), save_path=None, renderer=None)
     iv.mar_mnar_test(save_results=False)
     res = iv.results.mar_mnar_results
     assert (res["p_value"] < 0.05).all()

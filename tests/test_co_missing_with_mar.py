@@ -14,7 +14,7 @@ import pytest
 from scipy.optimize import brentq
 
 from imperfekt import datasets
-from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
+from imperfekt.analysis.intervariable.intervariable import Intervariable
 
 COLS = ["A", "B", "C"]
 
@@ -58,8 +58,8 @@ def simulate_co_missing_with_mar(
 
 
 @pytest.fixture(scope="module")
-def analysis() -> IntervariableImperfection:
-    iv = IntervariableImperfection(
+def analysis() -> Intervariable:
+    iv = Intervariable(
         df=simulate_co_missing_with_mar(), cols=COLS, save_path=None, renderer=None
     )
     iv.symmetric_correlation(save_results=False, dendrogram=False)
@@ -68,7 +68,7 @@ def analysis() -> IntervariableImperfection:
     return iv
 
 
-def effect(iv: IntervariableImperfection, indicated: str, observed: str) -> dict:
+def effect(iv: Intervariable, indicated: str, observed: str) -> dict:
     return iv.results.ac_asymmetric_statistical_results[
         f"{indicated}_imperfect_vs_{observed}_observed"
     ]["mann_whitney_u"]
@@ -157,7 +157,7 @@ def test_row_set_sensitivity_exposes_occasions_bias(analysis):
 
 
 def test_no_sensitivity_table_with_all_rows():
-    iv = IntervariableImperfection(
+    iv = Intervariable(
         df=simulate_co_missing_with_mar(n_cases=20),
         cols=COLS,
         save_path=None,
@@ -172,7 +172,7 @@ def test_no_sensitivity_table_with_all_rows():
 def test_asymmetric_correlation_saves_csv_per_pair(tmp_path):
     # Regression: the nested result dict could not be written to CSV, which made every pair
     # fail (and drop out of the results) whenever save_results=True.
-    iv = IntervariableImperfection(
+    iv = Intervariable(
         df=simulate_co_missing_with_mar(n_cases=20), cols=COLS, save_path=tmp_path, renderer=None
     )
     iv.asymmetric_correlation(save_results=True)
@@ -191,7 +191,7 @@ def test_dendrogram_skips_variable_that_is_never_missing(library, monkeypatch):
 
     monkeypatch.setattr(go.Figure, "show", lambda *a, **k: None)
     df = datasets.mar_df(n_cases=20)
-    iv = IntervariableImperfection(df=df, save_path=None, renderer=None, plot_library=library)
+    iv = Intervariable(df=df, save_path=None, renderer=None, plot_library=library)
     iv.symmetric_correlation(save_results=False)
     dendro = iv.results.plots.sc_correlation_dendogram
     assert dendro is not None

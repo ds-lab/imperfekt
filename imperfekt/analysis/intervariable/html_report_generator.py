@@ -24,7 +24,7 @@ class IntervariableHTMLReportGenerator:
         Initialize the report generator.
 
         Args:
-            analysis_instance: The IntervariableImperfection instance containing results
+            analysis_instance: The Intervariable instance containing results
         """
         self.analysis = analysis_instance
 
@@ -109,13 +109,14 @@ class IntervariableHTMLReportGenerator:
 
     def _generate_row_statistics_section(self) -> str:
         """Generates the row statistics section."""
-        if self.analysis.results.rs_case_level_statistics is None:
+        if self.analysis.results.cm_case_metrics is None:
             return self._generate_empty_section("📊 Row Statistics", "No row statistics available")
 
         # Case-level row statistics table
         try:
             case_level_table_html = (
-                self.analysis.results.rs_case_level_statistics.to_pandas()
+                self.analysis.results.cm_case_metrics.drop(self.analysis.id_col)
+                .to_pandas()
                 .describe()
                 .to_html(
                     index=True,

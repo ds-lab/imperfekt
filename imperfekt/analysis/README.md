@@ -77,7 +77,7 @@ all bounded except `interval_cv`:
 |--------|-------|---------|
 | [Intravariable](intravariable/README.md#7-case-level-metrics-case_metrics) | per case × variable | `indicated_pct`, `indicated_centroid`, `gap_adh_rate`, `gap_entropy` |
 | [Intervariable](intervariable/README.md#7-case-level-metrics-case_metrics) | per case | `avg_indicated_pct`, `co_concentration`, `breadth`, `max_pair_overlap`, `pattern_entropy` |
-| [Irregularity](irregularity/README.md#5-case-level-irregularity-metrics-case_metrics) | per case | `interval_cv`, `interval_qcod`, `interval_adh_rate`, `interval_entropy` |
+| [Irregularity](irregularity/README.md#4-case-level-irregularity-metrics-case_metrics) | per case | `interval_cv`, `interval_qcod`, `interval_adh_rate`, `interval_entropy` |
 
 **Observed-value summary measures** — 6 plain descriptive statistics of *the data itself*, in
 each variable's own units (`value_slope` in units per hour). 
@@ -90,6 +90,12 @@ each variable's own units (`value_slope` in units per hour).
 not used by `stratify` or `compare_groups`: `gap_median_seconds`, `gap_dominant_seconds`
 (intravariable) and `interval_median_seconds`, `interval_dominant_seconds` (irregularity). They
 keep the heterogeneity between cases visible, for example a cohort sampled at both 5 and 60 minutes.
+
+**Extended metrics** — `case_metrics(extended=True)` (on `imperfekt.case_metrics`, the aspect and
+`Imperfekt`) adds `gap_cv` and `gap_qcod`, the dispersion of each case's gap lengths
+(intravariable). They are off by default, so the default table is unchanged. `stratify` ignores
+them, so strata do not depend on the flag; `compare_groups` tests them when present and
+`summarize` lists them.
 
 ### Summary of the cohort
 

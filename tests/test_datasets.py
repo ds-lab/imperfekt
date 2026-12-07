@@ -3,8 +3,8 @@ import polars as pl
 import pytest
 
 from imperfekt import datasets
-from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
-from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
+from imperfekt.analysis.intervariable.intervariable import Intervariable
+from imperfekt.analysis.intravariable.intravariable import Intravariable
 
 VITALS = ["heartrate", "resprate", "o2sat", "sbp"]
 GENERATORS = [
@@ -22,13 +22,13 @@ def missing_rate(df: pl.DataFrame, cols: list[str] = VITALS) -> float:
 
 
 def intravariable_metrics(df: pl.DataFrame) -> pl.DataFrame:
-    iv = IntravariableImperfection(df=df, cols=VITALS, save_path=None, renderer=None)
+    iv = Intravariable(df=df, cols=VITALS, save_path=None, renderer=None)
     iv.case_metrics(bin_resolution_seconds=300.0, save_results=False)
     return iv.results.cm_case_metrics
 
 
 def intervariable_metrics(df: pl.DataFrame, rows: str = "occasions") -> pl.DataFrame:
-    iv = IntervariableImperfection(df=df, cols=VITALS, save_path=None, renderer=None, rows=rows)
+    iv = Intervariable(df=df, cols=VITALS, save_path=None, renderer=None, rows=rows)
     iv.case_metrics(save_results=False)
     return iv.results.cm_case_metrics
 

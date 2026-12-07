@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from imperfekt.analysis.intravariable import gap_statistics
-from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
+from imperfekt.analysis.intravariable.intravariable import Intravariable
 from imperfekt.analysis.intravariable.markov_chain_summary import markov_chain_summary
 
 
@@ -38,8 +38,8 @@ def _intravariable_frame(extra: dict | None = None) -> pl.DataFrame:
     return pl.DataFrame(data, schema_overrides={"normal": pl.Float64})
 
 
-def _intravariable(df=None) -> IntravariableImperfection:
-    return IntravariableImperfection(
+def _intravariable(df=None) -> Intravariable:
+    return Intravariable(
         df if df is not None else _intravariable_frame(),
         cols=["always", "normal"],  # constant column first: currently aborts the loop
         renderer=None,
