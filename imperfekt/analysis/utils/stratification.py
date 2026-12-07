@@ -267,131 +267,204 @@ def select_axis_pair(
     return fallback_x, fallback_y, float("nan")
 
 
-def fit_and_stratify(
-    df: pl.DataFrame,
-    fit_df: pl.DataFrame,
-    corr_table: pl.DataFrame,
-    assign_fn,
-    stratum_col: str,
-    fallback_x: str,
-    fallback_y: str,
-    context: str = "",
-    prefix: str = "",
-) -> tuple[pl.DataFrame, str, str, float]:
+# Per-aspect stratification settings.
+#   inverted:     metrics where a lower value means more imperfect
+#   fallback:     axis pair used when no pair has a defined correlation
+#   fit_positive: metric that must be > 0 for a case to enter the fit; it is also the metric
+#                 whose value 0 marks Q_complete (None: every case is fitted, no Q_complete)
+#   discriminating: drop near-constant candidate axes before axis selection
+_ASPECT_CONFIG = {
+    "intravariable": {
+        "inverted": frozenset({"gap_adh_rate"}),
+        "fallback": ("indicated_pct", "gap_entropy"),
+        "fit_positive": "indicated_pct",
+        "discriminating": True,
+    },
+    "intervariable": {
+        "inverted": frozenset(),
+        "fallback": ("avg_indicated_pct", "breadth"),
+        "fit_positive": "avg_indicated_pct",
+        "discriminating": False,
+    },
+    "irregularity": {
+        "inverted": frozenset({"interval_adh_rate"}),
+        "fallback": ("interval_cv", "interval_adh_rate"),
+        "fit_positive": None,
+        "discriminating": False,
+    },
+}
+_STRATIFY_ASPECTS = [*_ASPECT_CONFIG, "cross_variable"]
+
+
+def stratify(
+    case_long: pl.DataFrame,
+    aspect: str,
+    *,
+    variable: str | None = None,
+    thresholds: dict | None = None,
+    id_col: str = "id",
+) -> tuple[pl.DataFrame, dict]:
     """
-    Select the most orthogonal axis pair, fit medians, and label every row.
+    Stratify cases into imperfection quadrants from the long case-metrics table.
 
-    The whole recipe in one call: pick the least-correlated pair from ``corr_table``,
-    take each axis median over ``fit_df``, hand both to ``assign_fn``, and stamp the
-    provenance columns on. When fewer than 2 rows of ``fit_df`` have both axes defined
-    no threshold can be fitted, so the frame comes back with null metadata and a null
-    stratum rather than a fabricated split.
+    Orthogonal Axis Stratification: of the candidate metric pairs, the least correlated
+    (lowest absolute Spearman rho) is median-bisected into Q_alpha / Q_beta / Q_gamma /
+    Q_delta ("high" means more imperfect on that axis). Intravariable and intervariable
+    cases without any imperfection are labelled Q_complete.
 
-    ``fit_df`` is separate from ``df`` because thresholds are fitted on a subset — the
-    imperfect cases only, so that fully-complete cases do not drag the medians down —
-    while labels are applied to everything.
+    Without ``thresholds`` the axes and medians are fitted on ``case_long``. With
+    ``thresholds`` (as returned by an earlier call) nothing is fitted: they are applied
+    as they are and returned unchanged, so a fit on a training cohort can label a held-out
+    cohort or a subgroup.
+
+    Fit rules per aspect:
+        intravariable: one variable at a time (``variable`` is required); fitted on the
+            cases with indicated_pct > 0, near-constant axes excluded.
+        intervariable: fitted on the cases with avg_indicated_pct > 0.
+        irregularity: fitted on all cases; there is no Q_complete.
+        cross_variable: one label per case; the axes are the same intravariable metric on
+            two different variables, named ``{variable}_{metric}``. Needs at least two
+            variables, otherwise a warning is issued and all strata are null.
+
+    When fewer than two cases have both axes defined nothing can be fitted: the medians are
+    None and all strata are null.
 
     Parameters:
-        df (pl.DataFrame): Frame to label.
-        fit_df (pl.DataFrame): Rows the medians are computed over.
-        corr_table (pl.DataFrame): Output of pairwise_axis_correlations().
-        assign_fn (callable): ``(df, axis_x, axis_y, x_median, y_median) -> df``, the
-            module's quadrant assignment.
-        stratum_col (str): Stratum column name, used for the null-metadata path.
-        fallback_x (str): Default x-axis when no pair has a defined correlation.
-        fallback_y (str): Default y-axis in that case.
-        context (str): Label prefixed onto any warning.
-        prefix (str): Prepended to the provenance column names.
+        case_long (pl.DataFrame): Output of ``imperfekt.case_metrics``.
+        aspect (str): "intravariable", "intervariable", "irregularity" or "cross_variable".
+        variable (str | None): The variable to stratify; only for "intravariable".
+        thresholds (dict | None): ``{"axis_x", "axis_y", "x", "y"}`` to apply instead of
+            fitting.
+        id_col (str): Case identifier column.
 
     Returns:
-        tuple: (labelled frame, axis_x, axis_y, correlation of the selected pair).
+        tuple[pl.DataFrame, dict]: Labels with ``id_col`` (plus ``variable`` for
+            intravariable) and ``stratum`` (String), and the thresholds dict.
     """
-    axis_x, axis_y, corr = select_axis_pair(corr_table, fallback_x, fallback_y, context)
+    if aspect not in _STRATIFY_ASPECTS:
+        raise ValueError(f"aspect must be one of {_STRATIFY_ASPECTS}, got {aspect!r}")
+    if aspect == "intravariable" and variable is None:
+        raise ValueError("aspect 'intravariable' needs a variable; call once per variable")
+    if aspect != "intravariable" and variable is not None:
+        raise ValueError(f"variable is only valid for aspect 'intravariable', not {aspect!r}")
 
-    complete = fit_df.filter(pl.col(axis_x).is_not_null() & pl.col(axis_y).is_not_null())
-    if complete.height < 2:
-        return (
-            null_axis_metadata(df, axis_x, axis_y, stratum_col, prefix=prefix),
-            axis_x,
-            axis_y,
-            float("nan"),
+    source = "intravariable" if aspect == "cross_variable" else aspect
+    table = case_long.filter(pl.col("aspect") == source)
+    if aspect == "intravariable":
+        table = table.filter(pl.col("variable") == variable)
+    if table.height == 0:
+        raise ValueError(
+            f"no rows for aspect {aspect!r}" + (f", variable {variable!r}" if variable else "")
         )
 
-    x_median = float(complete.select(pl.col(axis_x).cast(pl.Float64).median()).item())
-    y_median = float(complete.select(pl.col(axis_y).cast(pl.Float64).median()).item())
+    metrics = table["metric"].unique(maintain_order=True).to_list()
+    if aspect == "cross_variable":
+        variables = table["variable"].unique(maintain_order=True).to_list()
+        wide = table.with_columns(
+            (pl.col("variable") + "_" + pl.col("metric")).alias("axis")
+        ).pivot(on="axis", index=id_col, values="value")
+        stratum_kwargs = {
+            "inverted_axes": _ASPECT_CONFIG["intravariable"]["inverted"],
+            "complete_col": [f"{v}_indicated_pct" for v in variables],
+            "match_axis_suffix": True,
+        }
+        if thresholds is None:
+            thresholds = _fit_cross_variable(wide, metrics, variables)
+    else:
+        cfg = _ASPECT_CONFIG[aspect]
+        wide = table.pivot(on="metric", index=id_col, values="value")
+        stratum_kwargs = {
+            "inverted_axes": cfg["inverted"],
+            "complete_col": cfg["fit_positive"],
+        }
+        if thresholds is None:
+            thresholds = _fit_single(wide, metrics, cfg, context=variable or "")
 
-    out = assign_fn(df, axis_x, axis_y, x_median, y_median)
-    out = attach_axis_metadata(out, axis_x, axis_y, corr, x_median, y_median, prefix=prefix)
-    return out, axis_x, axis_y, corr
+    if thresholds["x"] is None or thresholds["y"] is None:
+        labelled = wide.with_columns(pl.lit(None, dtype=pl.String).alias("stratum"))
+    else:
+        labelled = assign_strata(
+            wide,
+            thresholds["axis_x"],
+            thresholds["axis_y"],
+            thresholds["x"],
+            thresholds["y"],
+            **stratum_kwargs,
+        )
+
+    labels = labelled.select(id_col, "stratum")
+    if aspect == "intravariable":
+        labels = labels.select(id_col, pl.lit(variable).alias("variable"), "stratum")
+    return labels, thresholds
 
 
-def attach_axis_metadata(
-    df: pl.DataFrame,
-    axis_x: str,
-    axis_y: str,
-    corr: float,
-    x_median: float,
-    y_median: float,
-    prefix: str = "",
-) -> pl.DataFrame:
-    """
-    Add the five cohort-constant axis provenance columns to every row.
+def _fit_thresholds(
+    fit_df: pl.DataFrame, corr_table: pl.DataFrame, fallback: tuple[str, str], context: str
+) -> dict:
+    """Select the most orthogonal axis pair and fit its medians on ``fit_df``."""
+    axis_x, axis_y, _ = select_axis_pair(corr_table, fallback[0], fallback[1], context)
+    complete = fit_df.filter(pl.col(axis_x).is_not_null() & pl.col(axis_y).is_not_null())
+    if complete.height < 2:
+        return {"axis_x": axis_x, "axis_y": axis_y, "x": None, "y": None}
+    return {
+        "axis_x": axis_x,
+        "axis_y": axis_y,
+        "x": float(complete.select(pl.col(axis_x).cast(pl.Float64).median()).item()),
+        "y": float(complete.select(pl.col(axis_y).cast(pl.Float64).median()).item()),
+    }
 
-    These record which axes were selected, how orthogonal they were, and the median
-    thresholds used to bisect them — so a stratified frame is self-documenting and
-    the thresholds can be re-applied to another cohort.
 
-    Parameters:
-        df (pl.DataFrame): Frame to annotate.
-        axis_x (str): Selected x-axis column name.
-        axis_y (str): Selected y-axis column name.
-        corr (float): Spearman rho between the selected axes.
-        x_median (float): Median threshold applied to the x-axis.
-        y_median (float): Median threshold applied to the y-axis.
-        prefix (str): Prepended to every column name, so a frame can carry the
-            provenance of more than one stratification without collisions.
-
-    Returns:
-        pl.DataFrame: df with {prefix}axis_x, {prefix}axis_y, {prefix}axis_pair_corr,
-                      {prefix}axis_x_median_threshold, {prefix}axis_y_median_threshold.
-    """
-    return df.with_columns(
-        pl.lit(axis_x).alias(f"{prefix}axis_x"),
-        pl.lit(axis_y).alias(f"{prefix}axis_y"),
-        pl.lit(corr).cast(pl.Float64).alias(f"{prefix}axis_pair_corr"),
-        pl.lit(x_median).cast(pl.Float64).alias(f"{prefix}axis_x_median_threshold"),
-        pl.lit(y_median).cast(pl.Float64).alias(f"{prefix}axis_y_median_threshold"),
+def _fit_single(wide: pl.DataFrame, metrics: list[str], cfg: dict, context: str) -> dict:
+    """Fit for one aspect (and variable): two different metrics as the axes."""
+    fit_df = wide
+    if cfg["fit_positive"] is not None:
+        fit_df = wide.filter(pl.col(cfg["fit_positive"]) > 0)
+    corr_table = pairwise_axis_correlations(
+        fit_df, metrics, discriminating_only=cfg["discriminating"]
     )
+    return _fit_thresholds(fit_df, corr_table, cfg["fallback"], context)
 
 
-def null_axis_metadata(
-    df: pl.DataFrame,
-    axis_x: str,
-    axis_y: str,
-    stratum_col: str,
-    prefix: str = "",
-) -> pl.DataFrame:
-    """
-    Annotate a frame that could not be stratified (fewer than 2 complete cases).
+def _fit_cross_variable(wide: pl.DataFrame, metrics: list[str], variables: list[str]) -> dict:
+    """Fit for the cross-variable stratification: the same metric on two variables."""
+    if len(variables) < 2:
+        pretty_printing.rich_warning(
+            "Cross-variable stratification needs at least 2 variables; "
+            f"got {len(variables)}. Skipping it."
+        )
+        return {"axis_x": None, "axis_y": None, "x": None, "y": None}
 
-    The axis names are recorded so the output is still self-documenting, but the
-    thresholds, correlation and stratum are all null — nothing was fitted.
+    candidates = [f"{v}_{m}" for m in metrics for v in variables]
+    present = [a for a in candidates if a in wide.columns and is_discriminating(wide, a)]
+    excluded = [a for a in candidates if a in wide.columns and a not in present]
+    if excluded:
+        pretty_printing.rich_warning(
+            "Excluded non-discriminating cross-variable axes (near-constant or too "
+            "few cases): " + ", ".join(excluded)
+        )
 
-    Parameters:
-        df (pl.DataFrame): Frame to annotate.
-        axis_x (str): Axis name that would have been used.
-        axis_y (str): Axis name that would have been used.
-        stratum_col (str): Name of the module's stratum column.
-        prefix (str): Prepended to the axis column names.
-
-    Returns:
-        pl.DataFrame: df with the axis columns and a null stratum column added.
-    """
-    return df.with_columns(
-        pl.lit(axis_x).alias(f"{prefix}axis_x"),
-        pl.lit(axis_y).alias(f"{prefix}axis_y"),
-        pl.lit(None).cast(pl.Float64).alias(f"{prefix}axis_pair_corr"),
-        pl.lit(None).cast(pl.Float64).alias(f"{prefix}axis_x_median_threshold"),
-        pl.lit(None).cast(pl.Float64).alias(f"{prefix}axis_y_median_threshold"),
-        pl.lit(None).cast(pl.Utf8).alias(stratum_col),
+    corr_rows = []
+    for metric in metrics:
+        metric_axes = [f"{v}_{metric}" for v in variables if f"{v}_{metric}" in present]
+        for i, ax_x in enumerate(metric_axes):
+            for ax_y in metric_axes[i + 1 :]:
+                corr, n_complete = pair_corr(wide, ax_x, ax_y)
+                corr_rows.append(
+                    {
+                        "metric": metric,
+                        "axis_1": ax_x,
+                        "axis_2": ax_y,
+                        "corr": corr,
+                        "abs_corr": float(abs(corr)) if not np.isnan(corr) else float("nan"),
+                        "n_complete_cases": n_complete,
+                    }
+                )
+    corr_table = (
+        pl.DataFrame(corr_rows).sort(
+            ["abs_corr", "n_complete_cases"], descending=[False, True], nulls_last=True
+        )
+        if corr_rows
+        else pl.DataFrame(schema={"metric": pl.Utf8, **CORR_SCHEMA})
     )
+    fallback = (f"{variables[0]}_indicated_pct", f"{variables[1]}_indicated_pct")
+    return _fit_thresholds(wide, corr_table, fallback, "cross-variable")

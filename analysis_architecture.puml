@@ -22,10 +22,6 @@ package Imperfection {
             - renderer: str
             - results: IntravariableResults
             {static} CASE_METRIC_COLS: list
-            {static} INVERTED_AXES: frozenset
-            {static} STRATUM_COL: str
-            {static} COMPLETE_COL: str
-            {static} CROSS_VARIABLE_STRATUM_COL: str
 
             .. operations ..
             + IntravariableImperfection()
@@ -37,12 +33,8 @@ package Imperfection {
             + windowed_significance()
             + date_time_statistics()
             + case_metrics()
-            + assign_strata()
-            + assign_strata_cross_variable()
             + run()
             + generate_html_report()
-            + _stratify_per_variable()
-            + _stratify_cross_variable()
             + _build_summary()
             + _path()
             + _generate_clock_no_col()
@@ -89,8 +81,6 @@ package Imperfection {
                 - ws_mwu_result: DataFrame
                 - dt_date_time_statistics: dict
                 - cm_case_metrics: DataFrame
-                - cm_pairwise_correlations: dict<DataFrame>
-                - cm_cross_variable_correlations: DataFrame
                 - plots: IntravariablePlots
             .. operations ..
                 + __init__()
@@ -139,9 +129,6 @@ package Imperfection {
             - rows: str
             - results: IntervariableResults
             {static} CASE_METRIC_COLS: list
-            {static} INVERTED_AXES: frozenset
-            {static} STRATUM_COL: str
-            {static} COMPLETE_COL: str
 
             .. operations ..
             + IntervariableImperfection()
@@ -154,7 +141,6 @@ package Imperfection {
             + asymmetric_lagged_cross_correlation()
             + visualize_missingness()
             + case_metrics()
-            + assign_strata()
             + run()
             + generate_html_report()
             + _build_summary()
@@ -201,7 +187,6 @@ package Imperfection {
             - ac_asymmetric_statistical_results: dict<pl.DataFrame>
             - ac_asymmetric_crosscorrelation: dict<pl.DataFrame>
             - cm_case_metrics: pl.DataFrame
-            - cm_pairwise_correlations: pl.DataFrame
             - plots: IntervariablePlots
 
             .. operations ..
@@ -248,8 +233,6 @@ package Imperfection {
             - results: IrregularityResults
             - _delta_t_df: pl.DataFrame
             {static} CASE_METRIC_COLS: list
-            {static} INVERTED_AXES: frozenset
-            {static} STRATUM_COL: str
 
             .. operations ..
             + __init__()
@@ -259,7 +242,6 @@ package Imperfection {
             + interval_autocorrelation()
             + case_entropy_adherence()
             + case_metrics()
-            + assign_strata()
             + run()
             + _compute_intervals()
             + _build_summary()
@@ -291,7 +273,6 @@ package Imperfection {
             - ia_autocorrelation: pl.DataFrame
             - ea_case_entropy_adherence: pl.DataFrame
             - cm_case_metrics: pl.DataFrame
-            - cm_pairwise_correlations: pl.DataFrame
             - plots: IrregularityPlots
             .. operations ..
             + __init__()
@@ -420,7 +401,6 @@ package Imperfection {
         - group_comparison_plots: dict
         - cross_aspect_correlations: pl.DataFrame
         - cross_aspect_correlation_matrix: pl.DataFrame
-        {static} _GROUP_COMPARISON_ASPECTS: tuple
 
         .. operations ..
         + __init__()
@@ -430,10 +410,7 @@ package Imperfection {
         + run_event_based_analysis()
         + cross_aspect_correlation()
         + generate_html_reports()
-        + _collect_group_frames()
-        + _check_group_differences()
-        + _fdr_by_family()
-        + _run_group_posthoc()
+        + _compare_group_metrics()
         + _plot_group_differences()
         + _plot_aspect_descriptives()
         + _report_group_differences()
@@ -445,8 +422,22 @@ package Imperfection {
         + _initial_check()
     }
 
+    ' Pure functions on the long case-metrics table (imperfekt.case_metrics)
     package case_metrics {}
     case_metrics --[hidden]up- Imperfekt
+
+    package stratification {
+        note as StratifyNote
+            stratify(case_long, aspect, variable, thresholds) -> (labels, thresholds)
+        end note
+    }
+    package group_comparison {
+        note as CompareGroupsNote
+            compare_groups(case_long, groups) -> (descriptives, results, posthoc)
+        end note
+    }
+    stratification --[hidden]up- Imperfekt
+    group_comparison --[hidden]up- Imperfekt
 
     ' Associations for Imperfekt dependencies
     Imperfekt *-- Preliminary

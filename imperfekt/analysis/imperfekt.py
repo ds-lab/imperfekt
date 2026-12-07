@@ -334,10 +334,13 @@ class Imperfekt:
         Runs a grouped analysis based on an annotation dataframe.
         RQ: Does the imperfection analysis reveal any differences between groups?
 
-        For each group in the annotation column, it filters the main dataframe
-        and runs the complete Imperfekt analysis. Results are saved in
-        subdirectories named after each group and can be retrieved under <imperfect_object>.group_results.
-        To limit the number of classes/groups analyzed, use the top_n_groups parameter.
+        In 'metrics' mode (default) the case-level metrics are computed once for the whole
+        cohort and compared between the groups (see ``imperfekt.compare_groups``); results
+        are stored in group_comparison_descriptives / _results / _posthoc and
+        ``group_results`` stays empty. In 'full' mode, each group's rows are filtered and
+        analysed by a separate Imperfekt object, retrievable under
+        <imperfect_object>.group_results and saved in subdirectories named after each group.
+        To limit the number of groups analyzed, use the top_n_groups parameter.
 
         Parameters:
             annotation_df (pl.DataFrame, optional): Dataframe with at least two columns:
@@ -348,13 +351,13 @@ class Imperfekt:
                                           top N largest groups. Defaults to None.
             analysis_mode (str): The mode of analysis to run. Can be 'full' or 'metrics'. Defaults to 'metrics'.
                                  In 'metrics' mode the case-level metrics are compared between
-                                 groups; see _check_group_differences for the method.
+                                 groups; see compare_groups for the method.
             n_bootstrap (int): Bootstrap resamples for the Kruskal-Wallis effect-size CI
                                  ('metrics' mode, more than two groups). The two-group effect
                                  size gets an analytic interval and does not bootstrap.
 
         Returns:
-            None, updates the dict under <imperfect_object>.group_results.
+            None. Updates group_results ('full') or the group_comparison_* attributes ('metrics').
         """
         pretty_printing.rich_info(f"Starting grouped analysis on column '{annotation_col}'...")
 
@@ -403,6 +406,30 @@ class Imperfekt:
             )
             return
 
+        if analysis_mode == "metrics":
+            if None in groups:
+                pretty_printing.rich_warning(
+                    "Skipping group with `None` value in annotation column."
+                )
+            keep = [g for g in groups if g is not None]
+            group_frame = (
+                merged_df.select(self.id_col, pl.col(annotation_col).alias("group"))
+                .unique(subset=[self.id_col])
+                .filter(pl.col("group").is_in(keep))
+            )
+            self._compare_group_metrics(
+                self.case_metrics(),
+                group_frame,
+                save_results=save_results,
+                n_bootstrap=n_bootstrap,
+            )
+            pretty_printing.rich_info("Grouped analysis complete.")
+            return
+        if analysis_mode != "full":
+            raise ValueError(
+                f"Unsupported analysis_mode: {analysis_mode}. Supported modes: 'full', 'metrics'."
+            )
+
         for group in groups:
             if group is None:
                 pretty_printing.rich_warning(
@@ -413,7 +440,7 @@ class Imperfekt:
             pretty_printing.rich_info(f"Running analysis for group: {group}")
             group_df = merged_df.filter(pl.col(annotation_col) == group)
 
-            if self.save_path and analysis_mode == "full":
+            if self.save_path:
                 group_save_path = self.save_path / str(group)
                 group_save_path.mkdir(parents=True, exist_ok=True)
             else:
@@ -443,129 +470,41 @@ class Imperfekt:
                 else None,
             )
 
-            if analysis_mode == "full":
-                if not cheap_mode:
-                    self.group_results[group].run(save_results=save_results)
-                else:
-                    self.group_results[group].preliminary.describe_df(
-                        save_results=save_results
-                    ).correlation(save_results=save_results).case_metrics(save_results=save_results)
-                    self.group_results[group].intravariable.column_statistics(
-                        save_results=save_results
-                    ).gap_statistics(save_results=save_results).date_time_statistics(
-                        save_results=save_results
-                    ).case_metrics(stratify=True, save_results=save_results)
-                    self.group_results[group].intervariable.row_statistics(
-                        save_results=save_results
-                    ).mcar_test(save_results=save_results).mar_mnar_test(
-                        save_results=save_results
-                    ).symmetric_correlation(save_results=save_results).case_metrics(
-                        stratify=True, save_results=save_results
-                    )
-                    self.group_results[group].irregularity.case_metrics(
-                        stratify=True, save_results=save_results
-                    )
-                if group_save_path:
-                    self.group_results[group].generate_html_reports(
-                        addition_to_title=f"{addition_to_title} - Group: {group}"
-                    )
-            elif analysis_mode == "metrics":
-                # The observed-value summaries: no stratification exists to disable, since
-                # there is no "more imperfect" direction for a raw measurement.
-                self.group_results[group].preliminary.case_metrics(save_results=False)
-                # stratify=False: the quadrant thresholds would be fitted separately per
-                # group, so the resulting labels would not be comparable between groups.
-                # The raw metrics are what gets compared.
-                self.group_results[group].intravariable.case_metrics(
-                    stratify=False, save_results=False
-                )
-                self.group_results[group].intervariable.case_metrics(
-                    stratify=False, save_results=False
-                )
-                self.group_results[group].irregularity.case_metrics(
-                    stratify=False, save_results=False
-                )
-
+            if not cheap_mode:
+                self.group_results[group].run(save_results=save_results)
             else:
-                raise ValueError(
-                    f"Unsupported analysis_mode: {analysis_mode}. Supported modes: 'full', 'metrics'."
+                self.group_results[group].preliminary.describe_df(
+                    save_results=save_results
+                ).correlation(save_results=save_results).case_metrics(save_results=save_results)
+                self.group_results[group].intravariable.column_statistics(
+                    save_results=save_results
+                ).gap_statistics(save_results=save_results).date_time_statistics(
+                    save_results=save_results
+                ).case_metrics(save_results=save_results)
+                self.group_results[group].intervariable.row_statistics(
+                    save_results=save_results
+                ).mcar_test(save_results=save_results).mar_mnar_test(
+                    save_results=save_results
+                ).symmetric_correlation(save_results=save_results).case_metrics(
+                    save_results=save_results
+                )
+                self.group_results[group].irregularity.case_metrics(save_results=save_results)
+            if group_save_path:
+                self.group_results[group].generate_html_reports(
+                    addition_to_title=f"{addition_to_title} - Group: {group}"
                 )
 
-        if analysis_mode == "metrics":
-            # check if groups are significantly different in their metrics and store as table including mean (and std) per metric per group
-            self._check_group_differences(
-                save_results=save_results,
-                n_bootstrap=n_bootstrap,
-            )
         pretty_printing.rich_info("Grouped analysis complete.")
 
-    # (aspect label, attribute on Imperfekt, module class, facet column, FDR family).
-    #
-    # Two families, corrected separately: the observed-value metrics answer a different
-    # question (does the case-mix differ?) from the imperfection metrics (does the data
-    # quality differ?). Folding them into one family would inflate the q-values of the
-    # primary imperfection findings purely as a side effect of also describing the cohort.
-    _GROUP_COMPARISON_ASPECTS = (
-        ("preliminary", "preliminary", Preliminary, "variable", "observed_values"),
-        ("intravariable", "intravariable", IntravariableImperfection, "variable", "imperfection"),
-        ("intervariable", "intervariable", IntervariableImperfection, None, "imperfection"),
-        ("irregularity", "irregularity", Irregularity, None, "imperfection"),
-    )
-
-    def _collect_group_frames(self, attr: str) -> dict:
-        """
-        Gather one aspect's per-case metric frame from every group.
-
-        The case count can differ between aspects: a case without any observation
-        occasion has intravariable metrics but no irregularity or (with
-        intervariable_rows="occasions") intervariable metrics. Each aspect is compared
-        over the cases it has.
-
-        Parameters:
-            attr (str): Attribute name of the analysis module on each group's Imperfekt.
-
-        Returns:
-            dict: Group label -> per-case metric DataFrame.
-        """
-        frames = {}
-        for group, imp in self.group_results.items():
-            metrics = getattr(getattr(imp, attr), "results").cm_case_metrics
-            if metrics is None or metrics.height == 0:
-                pretty_printing.rich_warning(
-                    f"No {attr} case metrics for group '{group}' — excluded from the comparison."
-                )
-                continue
-            n_ids = metrics[self.id_col].n_unique()
-            if n_ids < 3:
-                pretty_printing.rich_warning(
-                    f"Group '{group}' has only {n_ids} case(s) with {attr} metrics — "
-                    "excluded from the comparison."
-                )
-                continue
-            frames[str(group)] = metrics
-        return frames
-
-    def _check_group_differences(
+    def _compare_group_metrics(
         self,
+        case_long: pl.DataFrame,
+        groups: pl.DataFrame,
         save_results: bool = True,
         n_bootstrap: int = 1000,
     ):
         """
-        Test whether the case-level imperfection metrics differ between groups.
-
-        RQ: does the imperfection analysis reveal any differences between groups?
-
-        For every metric of every aspect, compares the per-case values across groups
-        with a rank-based test (Mann-Whitney for two groups, Kruskal-Wallis for more),
-        and reports the magnitude as an effect size with a confidence interval. For two
-        groups the Hodges-Lehmann median difference gives the direction in the metric's
-        own units.
-
-        Benjamini-Hochberg FDR correction is applied per family of tests: the
-        imperfection metrics (intravariable, intervariable, irregularity) and the metrics of
-        the observed values (preliminary) are corrected separately (see ``_fdr_by_family``),
-        across all variables and metrics within each family.
-        For more than two groups, pairwise DSCF post-hoc tests run only for metrics whose omnibus survives the correction.
+        Compare the case-level metrics between groups; see group_comparison.compare_groups.
 
         Results stored in:
             self.group_comparison_descriptives — per (aspect, variable, metric, group)
@@ -575,158 +514,44 @@ class Imperfekt:
                                                  sizes and a box plot of the descriptives
 
         Parameters:
+            case_long (pl.DataFrame): The long case-metrics table of the whole cohort.
+            groups (pl.DataFrame): Columns id_col and group.
             save_results (bool): Whether to save CSVs and figures to save_path.
             n_bootstrap (int): Bootstrap resamples for the Kruskal-Wallis eta-squared CI.
-                Unused for two groups: Cliff's delta gets an analytic interval, which is
-                both exact and far cheaper than bootstrapping a rank statistic.
-
-        Returns:
-            None. Updates the attributes listed above.
         """
         path = None
         if self.save_path and save_results:
             path = self.save_path / "group_comparison"
             path.mkdir(parents=True, exist_ok=True)
 
-        descriptives, comparisons = [], []
-        # Keep each aspect's frames so the post-hoc pass can re-slice them.
-        aspect_frames: dict[str, tuple[dict, str | None]] = {}
-
-        for aspect, attr, module_cls, facet_col, family in self._GROUP_COMPARISON_ASPECTS:
-            frames = self._collect_group_frames(attr)
-            if len(frames) < 2:
-                pretty_printing.rich_warning(
-                    f"Fewer than 2 usable groups for the {aspect} comparison — skipping it."
-                )
-                continue
-
-            aspect_frames[aspect] = (frames, facet_col)
-            metric_cols = module_cls.CASE_METRIC_COLS
-
-            descriptives.append(
-                group_comparison.describe_groups(
-                    frames, metric_cols, facet_col=facet_col, aspect=aspect
-                ).with_columns(pl.lit(family).alias("family"))
-            )
-            comparisons.append(
-                group_comparison.compare_groups(
-                    frames,
-                    metric_cols,
-                    alpha=self.alpha,
-                    facet_col=facet_col,
-                    aspect=aspect,
-                    n_bootstrap=n_bootstrap,
-                ).with_columns(pl.lit(family).alias("family"))
-            )
-
-        if not comparisons:
-            pretty_printing.rich_warning(
-                "No aspect had enough usable groups — no group comparison was performed."
-            )
+        descriptives, results, posthoc = group_comparison.compare_groups(
+            case_long,
+            groups,
+            id_col=self.id_col,
+            alpha=self.alpha,
+            n_bootstrap=n_bootstrap,
+        )
+        if results.height == 0:
             self.group_comparison_descriptives = None
             self.group_comparison_results = None
             self.group_comparison_posthoc = None
             return
 
-        self.group_comparison_descriptives = pl.concat(descriptives, how="vertical_relaxed")
-        results = pl.concat(comparisons, how="vertical_relaxed")
-
-        results = results.with_columns(
-            pl.Series("q_value", self._fdr_by_family(results, "p_value")),
-            pl.Series("definedness_q_value", self._fdr_by_family(results, "definedness_p_value")),
-        ).with_columns((pl.col("q_value") < self.alpha).fill_null(False).alias("significant"))
+        self.group_comparison_descriptives = descriptives
         self.group_comparison_results = results
-
-        self.group_comparison_posthoc = self._run_group_posthoc(results, aspect_frames)
+        self.group_comparison_posthoc = posthoc
         self.group_comparison_plots = self._plot_group_differences(
-            results, self.group_comparison_descriptives, path, save_results
+            results, descriptives, path, save_results
         )
 
         if save_results and path:
-            self.group_comparison_descriptives.write_csv(path / "descriptives.csv")
-            self.group_comparison_results.write_csv(path / "comparisons.csv")
-            if self.group_comparison_posthoc.height > 0:
-                self.group_comparison_posthoc.write_csv(path / "posthoc.csv")
+            descriptives.write_csv(path / "descriptives.csv")
+            results.write_csv(path / "comparisons.csv")
+            if posthoc.height > 0:
+                posthoc.write_csv(path / "posthoc.csv")
 
         if self.renderer:
             self._report_group_differences(results)
-
-    @staticmethod
-    def _fdr_by_family(results: pl.DataFrame, p_col: str) -> np.ndarray:
-        """
-        Benjamini-Hochberg applied separately within each FDR family.
-
-        A multiplicity correction controls the error rate over the set of hypotheses that
-        answer one question. The observed-value metrics ask whether the cohorts differ;
-        the imperfection metrics ask whether their data quality differs. Correcting them
-        together would mean that describing the cohort more thoroughly raises the
-        q-values of the imperfection findings, which is not a real loss of evidence.
-
-        Parameters:
-            results (pl.DataFrame): Comparison frame carrying a "family" column.
-            p_col (str): Column of uncorrected p-values to correct.
-
-        Returns:
-            np.ndarray: q-values in the input row order; NaN where the p-value was NaN.
-        """
-        p_values = results[p_col].to_numpy().astype(float)
-        families = results["family"].to_numpy()
-        q_values = np.full(p_values.shape, np.nan)
-        for family in np.unique(families):
-            idx = np.flatnonzero(families == family)
-            q_values[idx] = statistics_utils.benjamini_hochberg(p_values[idx])
-        return q_values
-
-    def _run_group_posthoc(
-        self,
-        results: pl.DataFrame,
-        aspect_frames: dict,
-    ) -> pl.DataFrame:
-        """
-        Pairwise post-hoc tests for metrics whose omnibus survived FDR correction.
-
-        Only relevant with more than two groups — with two, the omnibus already is the
-        pairwise comparison. Gating on the omnibus is what keeps the pairwise error rate
-        contained; running post-hoc unconditionally would defeat it.
-
-        Parameters:
-            results (pl.DataFrame): The FDR-corrected comparison frame.
-            aspect_frames (dict): aspect -> (group frames, facet column).
-
-        Returns:
-            pl.DataFrame: Pairwise comparisons with FDR-corrected q-values.
-        """
-        surviving = results.filter(
-            (pl.col("n_groups") > 2) & pl.col("significant") & pl.col("skipped_reason").is_null()
-        )
-        if surviving.height == 0:
-            return pl.DataFrame(
-                schema={
-                    **group_comparison.POSTHOC_SCHEMA,
-                    "family": pl.Utf8,
-                    "q_value": pl.Float64,
-                }
-            )
-
-        posthoc_frames = []
-        for row in surviving.iter_rows(named=True):
-            frames, facet_col = aspect_frames[row["aspect"]]
-            posthoc_frames.append(
-                group_comparison.posthoc_pairwise(
-                    frames,
-                    metric=row["metric"],
-                    facet_col=facet_col,
-                    facet_value=row["variable"],
-                    aspect=row["aspect"],
-                ).with_columns(pl.lit(row["family"]).alias("family"))
-            )
-
-        posthoc = pl.concat(posthoc_frames, how="vertical_relaxed")
-        if posthoc.height == 0:
-            return posthoc.with_columns(pl.lit(None).cast(pl.Float64).alias("q_value"))
-
-        # Split by family for the same reason the omnibus q-values are.
-        return posthoc.with_columns(pl.Series("q_value", self._fdr_by_family(posthoc, "p_value")))
 
     def _plot_group_differences(
         self,

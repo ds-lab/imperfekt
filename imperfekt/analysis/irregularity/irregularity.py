@@ -8,7 +8,7 @@ from imperfekt.analysis.intravariable import autocorrelation
 from imperfekt.analysis.irregularity import burstiness as burstiness_module
 from imperfekt.analysis.irregularity import case as case_module
 from imperfekt.analysis.irregularity import interval_statistics as interval_statistics_module
-from imperfekt.analysis.utils import pretty_printing, stratification, visualization_utils
+from imperfekt.analysis.utils import pretty_printing, visualization_utils
 
 
 class IrregularityPlots:
@@ -34,10 +34,8 @@ class IrregularityResults:
         self.ia_autocorrelation: pl.DataFrame | None = None
         # Case entropy and adherence
         self.ea_case_entropy_adherence: pl.DataFrame | None = None
-        # Case-level irregularity metrics (+ optional median-bisected strata)
+        # Case-level irregularity metrics, one row per case
         self.cm_case_metrics: pl.DataFrame | None = None
-        # Pairwise metric correlation table used for axis selection
-        self.cm_pairwise_correlations: pl.DataFrame | None = None
         # Plots
         self.plots = IrregularityPlots()
 
@@ -52,12 +50,6 @@ class Irregularity:
         "interval_adh_rate",
         "interval_entropy",
     ]
-    # Axes where a *lower* value means *more* irregular (all others: higher = more irregular)
-    INVERTED_AXES: frozenset[str] = frozenset({"interval_adh_rate"})
-    # Output column of assign_strata. There is no COMPLETE_COL counterpart: every case
-    # with at least two observations has an observation rhythm, so there is no
-    # "no irregularity at all" state to carve out.
-    STRATUM_COL: str = "irregularity_stratum"
 
     def __init__(
         self,
@@ -120,49 +112,6 @@ class Irregularity:
 
         # Cached inter-observation interval DataFrame (computed lazily)
         self._delta_t_df: pl.DataFrame | None = None
-
-    @staticmethod
-    def assign_strata(
-        df: pl.DataFrame,
-        axis_x: str,
-        axis_y: str,
-        x_median: float,
-        y_median: float,
-    ) -> pl.DataFrame:
-        """
-        Assign each row to an irregularity quadrant by median-bisecting two axes.
-
-        Returns df with an added "irregularity_stratum" column
-        (Q_alpha / Q_beta / Q_gamma / Q_delta, or null for rows with nulls on
-        either axis).
-
-        Axis irregularity direction:
-            interval_adh_rate — lower = more irregular (inverted)
-            all other axes    — higher = more irregular
-
-        Unlike the intra- and intervariable modules there is no Q_complete: every case
-        with at least two observations has an observation rhythm.
-
-        Thin wrapper over stratification.assign_strata() supplying this module's
-        conventions.
-
-        Parameters:
-            df (pl.DataFrame): Input DataFrame containing the axes.
-            axis_x (str): Column name for the x-axis metric.
-            axis_y (str): Column name for the y-axis metric.
-            x_median (float): Median value for the x-axis to define the threshold.
-            y_median (float): Median value for the y-axis to define the threshold.
-        """
-        return stratification.assign_strata(
-            df,
-            axis_x,
-            axis_y,
-            x_median,
-            y_median,
-            stratum_col=Irregularity.STRATUM_COL,
-            inverted_axes=Irregularity.INVERTED_AXES,
-            complete_col=None,
-        )
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -556,7 +505,6 @@ class Irregularity:
         bin_resolution_seconds: float = 60.0,
         adherence_tolerance: float = 0.5,
         min_intervals: int = 2,
-        stratify: bool = False,
         save_results: bool = True,
     ) -> "Irregularity":
         """
@@ -577,29 +525,20 @@ class Irregularity:
             interval_entropy   : Shannon entropy of the binned interval distribution,
                                  normalized by log2 of the number of distinct bins
 
-        With stratify=True, each case is additionally assigned to an irregularity
-        quadrant by median-bisecting the least-correlated (most orthogonal) pair of the
-        above metrics. Unlike the intra/intervariable modules there is no Q_complete —
-        every case with at least two observations has an observation rhythm.
-
-        Stratification is off by default. The quadrant labels are fitted to whichever
-        cohort is passed in, so labels from separately-fitted cohorts are not comparable
-        — use assign_strata() with externally-fitted thresholds when you need that.
+        Strata are not part of this method: pass ``imperfekt.case_metrics`` output to
+        ``imperfekt.stratify``.
 
         Computed by irregularity.case.case_metrics() on this object's frame; neither
         interval_statistics() nor case_entropy_adherence() has to run first. Every case of the
         frame gets a row; cases with at most one observation occasion have null metrics.
 
         Results stored in:
-            self.results.cm_case_metrics          — one row per case
-            self.results.cm_pairwise_correlations — correlation table used to select axes,
-                                                    None unless stratify=True
+            self.results.cm_case_metrics — one row per case
 
         Parameters:
             bin_resolution_seconds (float): Bin width for entropy/adherence computation.
             adherence_tolerance (float): Fractional tolerance for interval_adh_rate.
             min_intervals (int): Minimum intervals for entropy/adherence computation.
-            stratify (bool): Also assign irregularity quadrants. Defaults to False.
             save_results (bool): Whether to save CSVs to save_path.
 
         Returns:
@@ -622,92 +561,9 @@ class Irregularity:
             min_intervals=min_intervals,
         )
 
-        metric_cols = [self.id_col, *self.CASE_METRIC_COLS]
-
-        if not stratify:
-            self.results.cm_case_metrics = base.select(metric_cols)
-            self.results.cm_pairwise_correlations = None
-            if save_results and path:
-                self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
-            return self
-
-        corr_table = stratification.pairwise_axis_correlations(base, self.CASE_METRIC_COLS)
-        self.results.cm_pairwise_correlations = corr_table
-
-        # Every case with an observation rhythm is stratifiable, so thresholds are fitted
-        # on the same frame that gets labelled — there is no Q_complete subset to exclude.
-        scores_a, axis_x, axis_y, selected_corr = stratification.fit_and_stratify(
-            base,
-            fit_df=base,
-            corr_table=corr_table,
-            assign_fn=self.assign_strata,
-            stratum_col=self.STRATUM_COL,
-            fallback_x="interval_cv",
-            fallback_y="interval_adh_rate",
-        )
-
-        scores_a = scores_a.select(
-            [
-                *metric_cols,
-                "axis_x",
-                "axis_y",
-                "axis_pair_corr",
-                "axis_x_median_threshold",
-                "axis_y_median_threshold",
-                "irregularity_stratum",
-            ]
-        )
-        self.results.cm_case_metrics = scores_a
-
-        if self.renderer:
-            pretty_printing.rich_info("Case metrics axis selection — pairwise metric correlations:")
-            print(corr_table)
-
-            axis_direction = {
-                "interval_cv": "higher = more irregular",
-                "interval_qcod": "higher = more irregular",
-                "interval_entropy": "higher = more irregular",
-                "interval_adh_rate": "lower = more irregular (inverse axis)",
-            }
-            stratum_display = {
-                "Q_alpha": r"$Q_{\alpha}$",
-                "Q_beta": r"$Q_{\beta}$",
-                "Q_gamma": r"$Q_{\gamma}$",
-                "Q_delta": r"$Q_{\delta}$",
-            }
-
-            pretty_printing.rich_info(
-                "Orthogonal Axis Stratification (least-correlated axis pair, median-bisected):\n"
-                f"  selected axes: {axis_x} × {axis_y}\n"
-                f"  pair correlation: {selected_corr:.3f} (lower absolute value = more independent)\n"
-                f"  {axis_x}: {axis_direction[axis_x]}\n"
-                f"  {axis_y}: {axis_direction[axis_y]}\n"
-                f"  Q_alpha ({stratum_display['Q_alpha']}): low irregularity on both selected axes\n"
-                f"  Q_beta ({stratum_display['Q_beta']}): high irregularity on {axis_x}, low on {axis_y}\n"
-                f"  Q_gamma ({stratum_display['Q_gamma']}): low irregularity on {axis_x}, high on {axis_y}\n"
-                f"  Q_delta ({stratum_display['Q_delta']}): high irregularity on both selected axes"
-            )
-
-            total = len(scores_a)
-            prevalence = (
-                scores_a.filter(pl.col("irregularity_stratum").is_not_null())
-                .group_by("irregularity_stratum")
-                .agg(
-                    pl.len().alias("n"),
-                    pl.col("interval_cv").mean().round(4).alias("mean_interval_cv"),
-                    pl.col("interval_qcod").mean().round(4).alias("mean_interval_qcod"),
-                    pl.col("interval_adh_rate").mean().round(4).alias("mean_interval_adh_rate"),
-                    pl.col("interval_entropy").mean().round(4).alias("mean_interval_entropy"),
-                )
-                .with_columns((pl.col("n") / total * 100).round(1).alias("pct"))
-                .sort("irregularity_stratum")
-            )
-            print(prevalence)
-
+        self.results.cm_case_metrics = base.select([self.id_col, *self.CASE_METRIC_COLS])
         if save_results and path:
-            scores_a.write_csv(path / "case_metrics.csv")
-            corr_table.write_csv(path / "pairwise_axis_correlations.csv")
-
+            self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
         return self
 
     # ------------------------------------------------------------------
@@ -773,46 +629,6 @@ class Irregularity:
         if self.results.bu_global_burstiness is not None:
             bu = self.results.bu_global_burstiness.row(0, named=True)
             row["burstiness_coeff_global"] = bu.get("burstiness_coeff")
-
-        # --- Orthogonal Axis Stratification (selected least-correlated axis pair) ---
-        # Only populated when case_metrics(stratify=True) was run; otherwise there are
-        # no axis or stratum columns to summarise.
-        cs = self.results.cm_case_metrics
-        if cs is not None and "axis_x" in cs.columns:
-            axis_row = cs.filter(pl.col("axis_x").is_not_null())
-            if axis_row.height > 0:
-                row["selected_axis_x"] = axis_row["axis_x"][0]
-                row["selected_axis_y"] = axis_row["axis_y"][0]
-                row["selected_axis_pair_corr"] = (
-                    float(axis_row["axis_pair_corr"][0])
-                    if axis_row["axis_pair_corr"][0] is not None
-                    else None
-                )
-
-            threshold_row = cs.filter(pl.col("axis_x_median_threshold").is_not_null())
-            if threshold_row.height > 0:
-                row["axis_x_median_threshold"] = float(threshold_row["axis_x_median_threshold"][0])
-                row["axis_y_median_threshold"] = float(threshold_row["axis_y_median_threshold"][0])
-            quadrant_counts = (
-                cs.filter(pl.col("irregularity_stratum").is_not_null())
-                .group_by("irregularity_stratum")
-                .agg(pl.len().alias("n"))
-            )
-            for quad in ["Q_alpha", "Q_beta", "Q_gamma", "Q_delta"]:
-                match = quadrant_counts.filter(pl.col("irregularity_stratum") == quad)
-                row[f"n_{quad}"] = int(match["n"][0]) if match.height > 0 else 0
-
-        # --- Pairwise axis correlations used for axis selection ---
-        if self.results.cm_pairwise_correlations is not None:
-            corr_df = self.results.cm_pairwise_correlations.filter(pl.col("corr").is_not_null())
-            if corr_df.height > 0:
-                top = corr_df.sort(["abs_corr", "n_complete_cases"], descending=[False, True]).row(
-                    0, named=True
-                )
-                row["least_correlated_axis_1"] = top["axis_1"]
-                row["least_correlated_axis_2"] = top["axis_2"]
-                row["least_correlated_pair_corr"] = float(top["corr"])
-                row["least_correlated_pair_n"] = int(top["n_complete_cases"])
 
         # --- Metadata ---
         row["bin_resolution_seconds"] = bin_resolution_seconds
@@ -893,7 +709,6 @@ class Irregularity:
                 bin_resolution_seconds=bin_resolution_seconds,
                 adherence_tolerance=adherence_tolerance,
                 min_intervals=min_intervals,
-                stratify=False,
                 save_results=save_results,
             )
         except Exception as e:
@@ -1017,24 +832,3 @@ if __name__ == "__main__":
         df, save_path=Path("results/irregularity_example"), renderer="notebook_connected"
     )
     irregularity_analysis.run(save_results=True)
-
-    # test staticmethod assign_strata for df
-    # interval_adh_rate is inverted, so low adherence counts as high irregularity:
-    #   x: low cv,  high adherence -> low  on both -> Q_alpha
-    #   y: at both medians (not >, not <=... adherence 0.4 <= 0.5 is high) -> Q_gamma
-    #   z: high cv, low  adherence -> high on both -> Q_delta
-    test_df = pl.DataFrame(
-        {
-            "id": ["x", "y", "z"],
-            "interval_cv": [0.1, 0.5, 0.9],
-            "interval_adh_rate": [0.8, 0.4, 0.2],
-        }
-    )
-    assigned = Irregularity.assign_strata(
-        test_df,
-        axis_x="interval_cv",
-        axis_y="interval_adh_rate",
-        x_median=0.5,
-        y_median=0.5,
-    )
-    print(assigned)

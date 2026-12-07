@@ -1,18 +1,21 @@
 # %%
 """
-Composite Score: Irregularity, Intravariable & Intervariable Imperfection Stratification
-=========================================================================================
-Assigns each case to one of five imperfection strata (Q_complete / Q_alpha / Q_beta /
-Q_gamma / Q_delta) using the least-correlated pair of metrics as axes,
-median-bisected per variable / cohort.
+Case metrics and imperfection strata
+====================================
+``imperfekt.case_metrics`` computes the case-level metrics of all aspects as one long table
+(id | aspect | variable | metric | value). ``imperfekt.stratify`` then assigns each case to
+one of five imperfection strata (Q_complete / Q_alpha / Q_beta / Q_gamma / Q_delta) using
+the least-correlated pair of metrics as axes, median-bisected.
 
-Three analyses are demonstrated:
-  1. Irregularity case metrics   — temporal observation spacing
-  2. Intravariable case metrics  — per-variable missingness pattern (one stratum per case × variable)
-  3. Intervariable case metrics  — cross-variable co-missingness structure (one stratum per case)
+Demonstrated:
+  1. Irregularity   — temporal observation spacing
+  2. Intravariable  — per-variable missingness pattern (one stratum per case x variable)
+  3. Intervariable  — cross-variable co-missingness structure
+  4. Cross-variable — one metric measured on two variables (one stratum per case)
+  5. Fit on a training cohort, apply to a held-out cohort
 
 Replace the synthetic dataset block with your own data load and adjust
-SAVE_RESULTS_PATH / RENDERER as needed.
+SAVE_RESULTS_PATH as needed.
 """
 
 from datetime import datetime, timedelta
@@ -20,15 +23,12 @@ from pathlib import Path
 
 import polars as pl
 
-from imperfekt.analysis.intervariable.intervariable import IntervariableImperfection
-from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
-from imperfekt.analysis.irregularity.irregularity import Irregularity
+from imperfekt import case_metrics, stratify
 
 pl.Config.set_tbl_cols(20)
 pl.Config.set_tbl_rows(30)
 
 SAVE_RESULTS_PATH = Path("results/case_metrics")
-RENDERER = None  # set to "notebook_connected" or "browser" for plots
 SAVE_RESULTS = True
 
 # %%
@@ -88,202 +88,78 @@ print(vitals_df.head(5))
 
 # %%
 ##############################
-# 1. IRREGULARITY COMPOSITE  #
+#       CASE METRICS         #
 ##############################
-irr = Irregularity(
-    df=vitals_df,
-    id_col="id",
-    clock_col="clock",
-    save_path=SAVE_RESULTS_PATH / "irregularity" if SAVE_RESULTS else None,
-    renderer=RENDERER,
-)
+# One long table for the cohort; preliminary (observed values) is not needed here.
+cm = case_metrics(vitals_df, cols=cols, include_observed_values=False)
+print(cm.head(10))
 
-irr = irr.case_metrics(stratify=True, save_results=SAVE_RESULTS)
+if SAVE_RESULTS:
+    SAVE_RESULTS_PATH.mkdir(parents=True, exist_ok=True)
+    cm.write_csv(SAVE_RESULTS_PATH / "case_metrics.csv")
 
-# %%
-print("\n=== Irregularity: case scores (selected columns) ===")
-print(
-    irr.results.cm_case_metrics.select(
-        [
-            "id",
-            "interval_cv",
-            "interval_qcod",
-            "interval_adh_rate",
-            "axis_x",
-            "axis_y",
-            "axis_pair_corr",
-            "irregularity_stratum",
-        ]
-    )
-)
 
-# %%
-print("\n=== Irregularity: pairwise axis correlations ===")
-print(irr.results.cm_pairwise_correlations)
-
-# %%
-print("\n=== Irregularity: stratum prevalence ===")
-scores = irr.results.cm_case_metrics
-total = scores.height
-print(
-    scores.filter(pl.col("irregularity_stratum").is_not_null())
-    .group_by("irregularity_stratum")
-    .agg(pl.len().alias("n"))
-    .with_columns((pl.col("n") / total * 100).round(1).alias("pct"))
-    .sort("irregularity_stratum")
-)
-
-# %%
-# Cross-validation usage: fit medians on train, apply to held-out test
-# -------------------------------------------------------------------
-# split = int(0.8 * scores.height)
-# train = scores[:split]
-# test  = scores[split:]
-#
-# x_median_train = float(train[irr.results.cm_case_metrics["axis_x"][0]].median())
-# y_median_train = float(train[irr.results.cm_case_metrics["axis_y"][0]].median())
-#
-# test_with_strata = Irregularity.assign_strata(
-#     test, axis_x, axis_y, x_median_train, y_median_train
-# )
-
-# %%
-##################################
-# 2. INTRAVARIABLE COMPOSITE     #
-##################################
-iv = IntravariableImperfection(
-    df=vitals_df,
-    id_col="id",
-    clock_col="clock",
-    clock_no_col="clock_no",
-    cols=cols,
-    save_path=SAVE_RESULTS_PATH / "intravariable" if SAVE_RESULTS else None,
-    renderer=RENDERER,
-)
-
-# column_statistics and gap_statistics are required prerequisites;
-# case_metrics() calls them automatically if not yet run.
-iv = iv.case_metrics(stratify=True, save_results=SAVE_RESULTS)
-
-# %%
-print("\n=== Intravariable: case scores per variable ===")
-print(
-    iv.results.cm_case_metrics.select(
-        [
-            "id",
-            "variable",
-            "indicated_pct",
-            "indicated_centroid",
-            "gap_adh_rate",
-            "gap_entropy",
-            "axis_x",
-            "axis_y",
-            "axis_pair_corr",
-            "imperfection_stratum",
-        ]
-    )
-)
-
-# %%
-print("\n=== Intravariable: stratum prevalence per variable ===")
-intra_metrics = iv.results.cm_case_metrics
-for var in cols:
-    var_scores = intra_metrics.filter(pl.col("variable") == var)
-    total_var = var_scores.height
-    print(
-        f"\n  {var}  (axis: "
-        f"{var_scores['axis_x'][0]} × {var_scores['axis_y'][0]}, "
-        f"corr={var_scores['axis_pair_corr'][0]:.3f})"
-    )
-    print(
-        var_scores.filter(pl.col("imperfection_stratum").is_not_null())
-        .group_by("imperfection_stratum")
+def prevalence(labels: pl.DataFrame) -> pl.DataFrame:
+    """Share of cases per stratum."""
+    return (
+        labels.filter(pl.col("stratum").is_not_null())
+        .group_by("stratum")
         .agg(pl.len().alias("n"))
-        .with_columns((pl.col("n") / total_var * 100).round(1).alias("pct"))
-        .sort("imperfection_stratum")
+        .with_columns((pl.col("n") / labels.height * 100).round(1).alias("pct"))
+        .sort("stratum")
     )
 
-# %%
-print("\n=== Intravariable: pairwise axis correlations (heartrate) ===")
-print(iv.results.cm_pairwise_correlations[cols[0]])
 
 # %%
-# Cross-validation usage: fit medians on train, apply to held-out test
-# -------------------------------------------------------------------
-# For intravariable, do this per variable:
-#
-# for var in cols:
-#     var_train = train_scores.filter(pl.col("variable") == var)
-#     x_med = float(var_train[axis_x].median())
-#     y_med = float(var_train[axis_y].median())
-#     test_var = IntravariableImperfection.assign_strata(
-#         test_scores.filter(pl.col("variable") == var),
-#         axis_x, axis_y, x_med, y_med,
-#     )
+##############################
+# 1. IRREGULARITY            #
+##############################
+labels, thresholds = stratify(cm, "irregularity")
+print("\n=== Irregularity: fitted axes and medians ===")
+print(thresholds)
+print(prevalence(labels))
 
 # %%
-####################################
-# 3. INTERVARIABLE COMPOSITE       #
-####################################
-ivv = IntervariableImperfection(
-    df=vitals_df,
-    id_col="id",
-    clock_col="clock",
-    clock_no_col="clock_no",
-    cols=cols,
-    save_path=SAVE_RESULTS_PATH / "intervariable" if SAVE_RESULTS else None,
-    renderer=RENDERER,
-)
-
-# row_statistics() is called automatically if not yet run.
-ivv = ivv.case_metrics(stratify=True, save_results=SAVE_RESULTS)
+##############################
+# 2. INTRAVARIABLE           #
+##############################
+# Axes are selected per variable, so stratify() is called once per variable.
+for var in cols:
+    labels, thresholds = stratify(cm, "intravariable", variable=var)
+    print(f"\n=== Intravariable: {var} ({thresholds['axis_x']} x {thresholds['axis_y']}) ===")
+    print(prevalence(labels))
 
 # %%
-print("\n=== Intervariable: case scores ===")
-print(
-    ivv.results.cm_case_metrics.select(
-        [
-            "id",
-            "avg_indicated_pct",
-            "co_concentration",
-            "breadth",
-            "pattern_entropy",
-            "max_pair_overlap",
-            "axis_x",
-            "axis_y",
-            "axis_pair_corr",
-            "intervariable_stratum",
-        ]
-    )
-)
+##############################
+# 3. INTERVARIABLE           #
+##############################
+labels, thresholds = stratify(cm, "intervariable")
+print("\n=== Intervariable: fitted axes and medians ===")
+print(thresholds)
+print(prevalence(labels))
 
 # %%
-print("\n=== Intervariable: stratum prevalence ===")
-iv_scores = ivv.results.cm_case_metrics
-total_iv = iv_scores.height
-print(
-    iv_scores.filter(pl.col("intervariable_stratum").is_not_null())
-    .group_by("intervariable_stratum")
-    .agg(pl.len().alias("n"))
-    .with_columns((pl.col("n") / total_iv * 100).round(1).alias("pct"))
-    .sort("intervariable_stratum")
-)
+##############################
+# 4. CROSS-VARIABLE          #
+##############################
+# The same metric on two different variables, e.g. heartrate_gap_entropy x blood_pressure_gap_entropy.
+labels, thresholds = stratify(cm, "cross_variable")
+print("\n=== Cross-variable: fitted axes and medians ===")
+print(thresholds)
+print(prevalence(labels))
 
 # %%
-print("\n=== Intervariable: pairwise axis correlations ===")
-print(ivv.results.cm_pairwise_correlations)
+##############################
+# 5. FIT THEN APPLY          #
+##############################
+# Fit the thresholds on a training cohort and apply them unchanged to held-out cases, so the
+# labels are comparable and nothing of the test cases leaks into the fit.
+ids = sorted(cm["id"].unique().to_list())
+split = int(0.8 * len(ids))
+cm_train = cm.filter(pl.col("id").is_in(ids[:split]))
+cm_test = cm.filter(pl.col("id").is_in(ids[split:]))
 
-# %%
-# Cross-validation usage: fit medians on train, apply to held-out test
-# -------------------------------------------------------------------
-# axis_x = iv_scores["axis_x"][0]
-# axis_y = iv_scores["axis_y"][0]
-# split  = int(0.8 * iv_scores.height)
-# train  = iv_scores[:split]
-# test   = iv_scores[split:]
-#
-# x_med = float(train[axis_x].median())
-# y_med = float(train[axis_y].median())
-# test_with_strata = IntervariableImperfection.assign_strata(
-#     test, axis_x, axis_y, x_med, y_med,
-# )
+_, fitted = stratify(cm_train, "irregularity")
+test_labels, _ = stratify(cm_test, "irregularity", thresholds=fitted)
+print("\n=== Irregularity: held-out cases labelled with the training thresholds ===")
+print(test_labels)

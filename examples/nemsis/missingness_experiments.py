@@ -4,7 +4,7 @@ from pathlib import Path
 import polars as pl
 from config import COHORT_MIN_READINGS, COHORT_PATH, COHORT_WINDOW_MINUTES
 
-from imperfekt import Imperfekt
+from imperfekt import Imperfekt, stratify
 
 pl.Config.set_tbl_cols(8)
 pl.Config.set_tbl_rows(25)
@@ -55,69 +55,43 @@ imp = Imperfekt(
     plot_library="matplotlib",
 )
 
+# %%
+# One long table for the pooled cohort; strata are a separate step on top of it.
+cm = imp.case_metrics(include_observed_values=False)
+ID = "PcrKey"
+
 # ── Intravariable ────────────────────────────────────────────────────────────
 
 # %%
-# stratify=True is valid here: this is one pooled cohort, so the quadrant
-# thresholds are fitted once and every case is labelled on the same scale.
-imp.intravariable.case_metrics(stratify=True, save_results=False)
+# This is one pooled cohort, so the quadrant thresholds are fitted once per variable
+# and every case is labelled on the same scale.
+print("\n=== Intravariable: selected axis pairs and thresholds ===")
+intra_parts = []
+for var in imp.cols:
+    var_labels, th = stratify(cm, "intravariable", variable=var, id_col=ID)
+    print(var, th)
+    intra_parts.append(var_labels)
+intra_labels = pl.concat(intra_parts)
 
-intra_scores = imp.intravariable.results.cm_case_metrics
-assert intra_scores is not None
-
-# Selected axis pair per variable
-print("\n=== Intravariable: selected axis pairs ===")
-print(
-    intra_scores.select(
-        [
-            "variable",
-            "axis_x",
-            "axis_y",
-            "axis_pair_corr",
-            "axis_x_median_threshold",
-            "axis_y_median_threshold",
-        ]
-    )
-    .unique(["variable", "axis_x", "axis_y"])
-    .sort("variable")
+intra_scores = (
+    cm.filter(pl.col("aspect") == "intravariable")
+    .pivot(on="metric", index=[ID, "variable"], values="value")
+    .join(intra_labels, on=[ID, "variable"], how="left")
+    .join(labels, on=ID, how="left")
 )
-
-# All pairwise rho values (including non-selected pairs)
-print("\n=== Intravariable: all axis-pair correlations (rho) ===")
-for var, corr_tbl in imp.intravariable.results.cm_pairwise_correlations.items():
-    print(f"\n-- variable: {var} --")
-    print(corr_tbl.sort("abs_corr"))
 
 print("\n=== Null stratum diagnosis ===")
-null_strata = intra_scores.filter(
-    pl.col("indicated_pct").gt(0) & pl.col("imperfection_stratum").is_null()
-)
+null_strata = intra_scores.filter(pl.col("indicated_pct").gt(0) & pl.col("stratum").is_null())
 print(f"Imperfect cases with null stratum: {null_strata.height}")
 if null_strata.height > 0:
-    print(
-        null_strata.select(
-            [
-                "PcrKey",
-                "variable",
-                "indicated_pct",
-                "indicated_centroid",
-                "gap_entropy",
-                "gap_adh_rate",
-                "axis_x",
-                "axis_y",
-                "imperfection_stratum",
-            ]
-        ).head(20)
-    )
-
-intra_scores = intra_scores.join(labels, on="PcrKey", how="left")
+    print(null_strata.head(20))
 
 
 def intra_dist(df: pl.DataFrame) -> None:
-    df = df.filter(pl.col("imperfection_stratum").is_not_null())
+    df = df.filter(pl.col("stratum").is_not_null())
 
     dist = (
-        df.group_by(["variable", "imperfection_stratum"])
+        df.group_by(["variable", "stratum"])
         .agg(
             pl.len().alias("n"),
             (pl.col("label").sum() / pl.len() * 100).round(1).alias("label1_pct"),
@@ -128,7 +102,7 @@ def intra_dist(df: pl.DataFrame) -> None:
         .with_columns(
             (pl.col("n") / pl.col("n").sum().over("variable") * 100).round(1).alias("stratum_pct")
         )
-        .sort(["variable", "imperfection_stratum"])
+        .sort(["variable", "stratum"])
     )
     for var, var_df in dist.group_by("variable", maintain_order=True):
         var_total = var_df["n"].sum()
@@ -143,35 +117,24 @@ intra_dist(intra_scores)
 # ── Intervariable ────────────────────────────────────────────────────────────
 
 # %%
-imp.intervariable.case_metrics(stratify=True, save_results=False)
+inter_labels, inter_th = stratify(cm, "intervariable", id_col=ID)
+print("\n=== Intervariable: selected axis pair and thresholds ===")
+print(inter_th)
 
-inter_scores = imp.intervariable.results.cm_case_metrics
-assert inter_scores is not None
-
-# Selected axis pair (single pair for the whole cohort)
-print("\n=== Intervariable: selected axis pair ===")
-print(
-    inter_scores.select(
-        ["axis_x", "axis_y", "axis_pair_corr", "axis_x_median_threshold", "axis_y_median_threshold"]
-    ).unique()
+inter_scores = (
+    cm.filter(pl.col("aspect") == "intervariable")
+    .pivot(on="metric", index=ID, values="value")
+    .join(inter_labels, on=ID, how="left")
+    .join(labels, on=ID, how="left")
 )
-
-# All pairwise rho values (including non-selected pairs)
-print("\n=== Intervariable: all axis-pair correlations (rho) ===")
-inter_pair_corrs = imp.intervariable.results.cm_pairwise_correlations
-if inter_pair_corrs is not None:
-    print(inter_pair_corrs.sort("abs_corr"))
-
-inter_scores = inter_scores.join(labels, on="PcrKey", how="left")
 
 
 def inter_dist(df: pl.DataFrame) -> None:
-    df = df.filter(pl.col("intervariable_stratum").is_not_null())
+    df = df.filter(pl.col("stratum").is_not_null())
     total = len(df)
-    ax_x = str(df["axis_x"].drop_nulls().first())
-    ax_y = str(df["axis_y"].drop_nulls().first())
+    ax_x, ax_y = inter_th["axis_x"], inter_th["axis_y"]
     dist = (
-        df.group_by("intervariable_stratum")
+        df.group_by("stratum")
         .agg(
             pl.len().alias("n"),
             (pl.col("label").sum() / pl.len() * 100).round(1).alias("label1_pct"),
@@ -179,7 +142,7 @@ def inter_dist(df: pl.DataFrame) -> None:
             pl.col(ax_y).mean().round(3).alias(f"mean_{ax_y}"),
         )
         .with_columns((pl.col("n") / total * 100).round(1).alias("stratum_pct"))
-        .sort("intervariable_stratum")
+        .sort("stratum")
     )
     print(f"\n=== Intervariable (n={total} cases) ===")
     print(dist)
@@ -191,8 +154,8 @@ inter_dist(inter_scores)
 # ── Group comparison: do the metrics differ by outcome label? ────────────────
 
 # %%
-# run_grouped_analysis(analysis_mode="metrics") computes the case-level metrics
-# per group and then tests every metric across groups: Mann-Whitney with Cliff's
+# run_grouped_analysis(analysis_mode="metrics") computes the case-level metrics once for the
+# whole cohort and then tests every metric across groups (see imperfekt.compare_groups): Mann-Whitney with Cliff's
 # delta and a Hodges-Lehmann median difference for two groups, Kruskal-Wallis
 # with DSCF post-hoc for more, with Benjamini-Hochberg FDR across the whole family.
 imp_grouped = Imperfekt(

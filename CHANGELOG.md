@@ -29,8 +29,29 @@
 - **`indicated_centroid` is defined for cases with fewer than two observed values.** It is
   computed whenever a value is missing and the case has a time span, no longer depends on the
   gap table and no longer assumes the clock-number column is called `clock_no`.
+- **Strata are no longer part of the classes.** The `stratify` parameter of the four
+  `case_metrics()` methods, `assign_strata()` and `assign_strata_cross_variable()` of the
+  classes and the constants `STRATUM_COL`, `COMPLETE_COL`, `CROSS_VARIABLE_STRATUM_COL` and
+  `INVERTED_AXES` are removed, as are the axis and stratum columns of `cm_case_metrics`, the
+  strata part of the `Irregularity` summary and the results fields `cm_pairwise_correlations`
+  and `cm_cross_variable_correlations`. Use `imperfekt.stratify` on the long table instead.
+- **`run_grouped_analysis(analysis_mode="metrics")` does not fill `group_results`.** It computes
+  the case metrics once for the whole cohort and compares the groups with `compare_groups`; the
+  per-group `Imperfekt` objects exist only in `analysis_mode="full"`. In `full` mode the cheap
+  path no longer assigns strata.
+- **Removed the example `examples/scripts/run_composite_score.py`**; `run_case_metrics.py`
+  covers it and now uses `stratify`.
 
 ### Added
+
+- **`imperfekt.stratify(case_long, aspect, variable=None, thresholds=None, id_col="id")`**
+  assigns the quadrants Q_alpha to Q_delta (and Q_complete) from the long case-metrics table
+  for `"intravariable"` (one variable per call), `"intervariable"`, `"irregularity"` and
+  `"cross_variable"`. It returns `(labels, thresholds)`; passing the thresholds back applies
+  them unchanged, e.g. fitted on a training cohort and applied to a test cohort.
+- **`imperfekt.compare_groups(case_long, groups, ...)`** tests the case metrics between groups
+  on the long table and returns `(descriptives, results, posthoc)`, with the FDR correction per
+  family and the post-hoc gating that `run_grouped_analysis` used to do internally.
 
 - **`imperfekt.case_metrics(df, ...)`** returns the case-level metrics of all four aspects as
   one long table `id | aspect | variable | metric | value` (`value` is Float64, `variable` is

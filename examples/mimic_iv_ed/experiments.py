@@ -11,7 +11,7 @@ Compares XGBoost pipelines for different prediction tasks (e.g. 30-day readmissi
   Pipeline D – Pipeline 0 + observation-count feature (timestamps per stay)
 
 Performance is estimated with repeated stratified k-fold cross-validation
-(5 folds × 10 repeats = 50 fits per pipeline).  Irregularity quadrant thresholds are derived from each fold's train set — no test leakage.
+(5 folds × 10 repeats = 50 fits per pipeline).  Irregularity quadrants are fitted once on the whole cohort, so each stay keeps one stratum across folds.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from examples.mimic_iv_ed.config import (  # noqa: E402
     WINDOW_HOURS,
 )
 from examples.mimic_iv_ed.cv import (  # noqa: E402
-    compute_irregularity_strata,
+    compute_irregularity_metrics,
     print_information_gain_ratio,
     run_cv,
     save_cv_results,
@@ -80,8 +80,8 @@ def main() -> None:
         f"Outcome prevalence (stay-level): {outcome.mean()[0]} ({outcome.sum()[0]}/{len(outcome)})"
     )
 
-    print("\nComputing irregularity strata on full dataset (axes + raw metrics only)…")
-    case_metrics, axes = compute_irregularity_strata(ts_df)
+    print("\nComputing irregularity metrics on full dataset (strata are fitted per CV fold)…")
+    case_metrics = compute_irregularity_metrics(ts_df)
 
     print("\nBuilding stay-level feature frames…")
     stay_0 = build_stay_level(ts_df, pipeline_0_features)
@@ -91,25 +91,25 @@ def main() -> None:
     stay_c = build_stay_level(ts_df, pipeline_c_features)
 
     print(f"\nRunning {CV_N_SPLITS}×{CV_N_REPEATS} repeated stratified k-fold CV — Pipeline 0…")
-    folds_0, _, _, _, _, _ = run_cv(stay_0, case_metrics, axes, "Pipeline0")
+    folds_0, _, _, _, _, _ = run_cv(stay_0, case_metrics, "Pipeline0")
     summary_0 = summarise_cv(folds_0, "Pipeline0")
 
     print(f"\nRunning {CV_N_SPLITS}×{CV_N_REPEATS} repeated stratified k-fold CV — Pipeline D…")
-    folds_d, _, _, _, _, _ = run_cv(stay_d, case_metrics, axes, "PipelineD")
+    folds_d, _, _, _, _, _ = run_cv(stay_d, case_metrics, "PipelineD")
     summary_d = summarise_cv(folds_d, "PipelineD")
 
     print(f"\nRunning {CV_N_SPLITS}×{CV_N_REPEATS} repeated stratified k-fold CV — Pipeline A…")
-    folds_a, _, _, _, _, _ = run_cv(stay_a, case_metrics, axes, "PipelineA")
+    folds_a, _, _, _, _, _ = run_cv(stay_a, case_metrics, "PipelineA")
     summary_a = summarise_cv(folds_a, "PipelineA")
 
     print(f"\nRunning {CV_N_SPLITS}×{CV_N_REPEATS} repeated stratified k-fold CV — Pipeline B…")
     folds_b, last_model_b, last_X_test_b, last_test_df_b, feat_cols_b, last_test_strata_b = run_cv(
-        stay_b, case_metrics, axes, "PipelineB"
+        stay_b, case_metrics, "PipelineB"
     )
     summary_b = summarise_cv(folds_b, "PipelineB")
 
     print(f"\nRunning {CV_N_SPLITS}×{CV_N_REPEATS} repeated stratified k-fold CV — Pipeline C…")
-    folds_c, _, _, _, _, _ = run_cv(stay_c, case_metrics, axes, "PipelineC")
+    folds_c, _, _, _, _, _ = run_cv(stay_c, case_metrics, "PipelineC")
     summary_c = summarise_cv(folds_c, "PipelineC")
 
     print_information_gain_ratio(
@@ -144,7 +144,6 @@ def main() -> None:
     save_feature_distribution_by_quadrant_cv(
         stay_b,
         case_metrics,
-        axes,
         RESULTS_DIR / "feature_distribution_by_quadrant_cv.csv",
     )
 

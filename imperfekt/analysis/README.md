@@ -86,24 +86,32 @@ each variable's own units (`value_slope` in units per hour).
 |--------|-------|---------|
 | [Preliminary](preliminary/README.md#6-case-level-observed-value-metrics-case_metrics) | per case × variable | `value_mean`, `value_min`, `value_max`, `value_iqr`, `value_slope`, `value_first` |
 
-Passing `stratify=True` additionally assigns each row to an imperfection quadrant
-($Q_{\alpha}$–$Q_{\delta}$) by median-bisecting the least-correlated pair of metrics. This is
-**off by default**: the thresholds are fitted to whichever cohort is passed in, so quadrant labels
-from separately-fitted cohorts are not comparable.
+### Strata
+
+`imperfekt.stratify(cm, aspect, variable=None, thresholds=None)` assigns each case to an
+imperfection quadrant ($Q_{\alpha}$–$Q_{\delta}$, plus `Q_complete` for cases without any
+imperfection in the intra- and intervariable aspects) by median-bisecting the least-correlated pair
+of metrics of one aspect (`"intravariable"` with `variable=`, `"intervariable"`, `"irregularity"`,
+or `"cross_variable"` for one metric measured on two variables). It is a pure function of the long
+table and returns `(labels, thresholds)`, where `thresholds` is a flat dict
+`{"axis_x", "axis_y", "x", "y"}`. Without `thresholds` it fits them on the table it is given; with
+them it only applies them and returns the same dict, which is what makes leakage-free
+cross-validation and comparable labels across subgroups possible:
+
+```python
+cm_train, cm_test = imperfekt.case_metrics(train_df), imperfekt.case_metrics(test_df)
+labels, th = imperfekt.stratify(cm_train, "irregularity")                 # fit
+test_labels, _ = imperfekt.stratify(cm_test, "irregularity", thresholds=th)  # apply
+```
 
 The quadrant assignment itself lives in [`utils/stratification.py`](utils/stratification.py) as a
-generic `assign_strata(df, axis_x, axis_y, x_median, y_median, ...)`. The three modules differ only
-in which axes are inverted, what the stratum column is called, and whether a "no imperfection at
-all" state exists — all parameters — so each class keeps a thin `assign_strata` staticmethod
-supplying its own values. Thresholds are always passed in rather than computed, which is what makes
-the function safe for leakage-free cross-validation and for fitting once on a pooled cohort and
-applying to each subgroup so labels stay comparable. Call the generic function directly to
+generic `assign_strata(df, axis_x, axis_y, x_median, y_median, ...)`; call it directly to
 median-bisect any pair of columns with your own labels.
 
 ### Metric Orthogonality
 
-Each module's `cm_pairwise_correlations` covers only the pairs *within* one aspect, since that is
-all axis selection needs. `cross_aspect_correlation()` joins every aspect's case metrics on the
+Axis selection for `stratify()` only looks at the pairs *within* one aspect.
+`cross_aspect_correlation()` joins every aspect's case metrics on the
 case id and correlates all of them against each other — Spearman, pairwise-complete, with a
 Fisher-z CI, because a $\rho$ near zero over few cases is an absence of evidence rather than
 evidence of absence. Pairs are labelled `within_aspect` / `cross_aspect` and sorted by descending
@@ -122,7 +130,13 @@ per-variable `indicated_pct` values. Read those as a property of the metric defi
 ## Group Comparison
 
 `run_grouped_analysis(annotation_col=..., analysis_mode="metrics")` computes the case-level metrics
-separately per group and then tests whether they differ between groups.
+once for the whole cohort and then tests whether they differ between groups (`group_results` stays
+empty; `analysis_mode="full"` instead runs a separate analysis per group). The comparison is also
+available directly on the long table:
+
+```python
+descriptives, results, posthoc = imperfekt.compare_groups(cm, groups)  # groups: id | group
+```
 
 It answers **two** questions, kept deliberately distinct:
 

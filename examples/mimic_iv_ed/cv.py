@@ -22,23 +22,22 @@ from examples.mimic_iv_ed.config import (  # noqa: E402
     VITAL_COLS,
 )
 from examples.utils.models import XGBoostModel  # noqa: E402
+from imperfekt import stratify  # noqa: E402
 from imperfekt.analysis.irregularity.irregularity import Irregularity  # noqa: E402
 
 
-def compute_irregularity_strata(
-    ts_df: pl.DataFrame,
-) -> tuple[pl.DataFrame, tuple[str, str]]:
+def compute_irregularity_metrics(ts_df: pl.DataFrame) -> pl.DataFrame:
     """
-    Run Irregularity on the full dataset to extract per-stay raw metrics and
-    the dynamically selected orthogonal axis names.
+    Run Irregularity on the full dataset and assign each stay one irregularity quadrant.
+
+    Axes and medians are fitted once on the whole cohort, so every stay keeps the same
+    stratum in every CV fold and the per-stratum results are comparable. The thresholds see
+    the distribution of the irregularity metrics but never the outcome, and the strata are
+    only used to group the evaluation, not as model features.
 
     Returns:
-      case_metrics  - full cm_case_metrics DataFrame (stay_id, interval_cv,
-                      interval_qcod, interval_adh_rate, axis_x, axis_y, …)
-                      The library-generated irregularity_stratum column is
-                      present but must NOT be used for CV evaluation — it was
-                      computed from global medians and would leak test data.
-      axes          - (axis_x_name, axis_y_name) selected by the library
+      case_metrics - cm_case_metrics DataFrame (stay_id, interval_cv, interval_qcod,
+                     interval_adh_rate, interval_entropy) plus irregularity_stratum.
     """
     strata_dir = RESULTS_DIR / "irregularity_strata"
     ireg = Irregularity(
@@ -49,9 +48,25 @@ def compute_irregularity_strata(
     )
     ireg.run(save_results=True)
     case_metrics = ireg.results.cm_case_metrics
-    axis_x = case_metrics["axis_x"][0]
-    axis_y = case_metrics["axis_y"][0]
-    return case_metrics, (axis_x, axis_y)
+
+    # stratify() takes the long layout id | aspect | variable | metric | value.
+    cm_long = case_metrics.unpivot(
+        index="stay_id", variable_name="metric", value_name="value"
+    ).with_columns(pl.lit("irregularity").alias("aspect"))
+    labels, thresholds = stratify(cm_long, "irregularity", id_col="stay_id")
+    print(f"Irregularity strata: {thresholds}")
+    return case_metrics.join(
+        labels.rename({"stratum": "irregularity_stratum"}), on="stay_id", how="left"
+    )
+
+
+def _test_strata(case_metrics: pl.DataFrame, test: pl.DataFrame) -> pl.DataFrame:
+    """The fixed cohort strata of the test stays (stays without a stratum dropped)."""
+    return (
+        case_metrics.filter(pl.col("stay_id").is_in(test["stay_id"].implode()))
+        .select("stay_id", "irregularity_stratum")
+        .drop_nulls("irregularity_stratum")
+    )
 
 
 def _compute_metrics(y_true: np.ndarray, y_proba: np.ndarray) -> dict | None:
@@ -96,7 +111,6 @@ def _select_feature_columns(stay_df: pl.DataFrame) -> list[str]:
 def run_cv(
     stay_df: pl.DataFrame,
     case_metrics: pl.DataFrame,
-    axes: tuple[str, str],
     pipeline_name: str,
 ) -> tuple[
     dict[str, list],
@@ -110,9 +124,9 @@ def run_cv(
     Repeated stratified k-fold CV (CV_N_SPLITS x CV_N_REPEATS).
     Splits are on subject_id to prevent patient-level leakage across folds.
 
-    Irregularity quadrant thresholds (Q_alpha/Q_beta/Q_gamma/Q_delta) are derived strictly from
-    the *train* fold on each iteration, then applied to test stays, so no
-    test-set information leaks into the stratum evaluation boundaries.
+    Irregularity quadrants (Q_alpha/Q_beta/Q_gamma/Q_delta) are fixed per stay, fitted once
+    on the whole cohort (see compute_irregularity_metrics), so a stay is evaluated in the
+    same stratum in every fold.
 
     Returns:
       fold_metrics     - dict mapping "overall" and each stratum label to a
@@ -121,8 +135,7 @@ def run_cv(
       last_X_test      - test features from the final fold
       last_test_df     - exact test DataFrame from the final fold
       feature_cols     - ordered list of feature column names
-      last_test_strata - stay_id/irregularity_stratum for the final fold's
-                         test set (train-derived thresholds)
+      last_test_strata - stay_id/irregularity_stratum for the final fold's test set
     """
     feature_cols = [c for c in stay_df.columns if c not in ("stay_id", OUTCOME_COL, "subject_id")]
 
@@ -141,8 +154,6 @@ def run_cv(
         n_repeats=CV_N_REPEATS,
         random_state=RANDOM_STATE,
     )
-
-    axis_x, axis_y = axes
 
     fold_metrics: dict[str, list] = defaultdict(list)
     last_model = None
@@ -173,21 +184,7 @@ def run_cv(
         if m:
             fold_metrics["overall"].append(m)
 
-        # Medians from train only; thresholds applied to test — no leakage.
-        train_metrics = case_metrics.filter(pl.col("stay_id").is_in(train["stay_id"].to_list()))
-        med_x = train_metrics[axis_x].median()
-        med_y = train_metrics[axis_y].median()
-
-        test_stay_ids = test["stay_id"]
-        test_strata = Irregularity.assign_strata(
-            case_metrics.filter(pl.col("stay_id").is_in(test_stay_ids.to_list()))
-            .select(["stay_id", axis_x, axis_y])
-            .drop_nulls([axis_x, axis_y]),
-            axis_x,
-            axis_y,
-            med_x,
-            med_y,
-        ).select(["stay_id", "irregularity_stratum"])
+        test_strata = _test_strata(case_metrics, test)
 
         # Join test strata onto test rows to get a per-row stratum label aligned
         # with y_test/y_proba, then group by stratum without repeated is_in scans.
@@ -410,14 +407,13 @@ def save_feature_distribution_by_outcome(
 def save_feature_distribution_by_quadrant_cv(
     stay_df: pl.DataFrame,
     case_metrics: pl.DataFrame,
-    axes: tuple[str, str],
     save_path: Path,
 ) -> None:
     """
     Write per-feature mean ± 95% CI split by irregularity quadrant.
 
-    Quadrants are assigned per fold using train-only medians (same leakage-safe
-    protocol as model CV). CIs are over fold-level feature means.
+    Quadrants are the fixed cohort strata (same as in run_cv). CIs are over fold-level
+    feature means.
     Also appends fold-aggregated outcome prevalence (mean ± 95% CI) for each
     stratum and overall.
     """
@@ -444,7 +440,6 @@ def save_feature_distribution_by_quadrant_cv(
         random_state=RANDOM_STATE,
     )
 
-    axis_x, axis_y = axes
     fold_feature_means: dict[tuple[str, str], list[float]] = defaultdict(list)
     fold_outcome_prevalence: dict[str, list[float]] = defaultdict(list)
 
@@ -452,27 +447,10 @@ def save_feature_distribution_by_quadrant_cv(
     for fold_idx, (train_idx, test_idx) in enumerate(rskf.split(subjects, subject_outcomes)):
         print(f"  [feature-distribution] fold {fold_idx + 1}/{total_folds}", end="\r")
 
-        train_subjects = set(subjects[train_idx].tolist())
         test_subjects = set(subjects[test_idx].tolist())
-
-        train = stay_df.filter(pl.col("subject_id").is_in(train_subjects))
         test = stay_df.filter(pl.col("subject_id").is_in(test_subjects))
 
-        train_metrics = case_metrics.filter(pl.col("stay_id").is_in(train["stay_id"].to_list()))
-        med_x = train_metrics[axis_x].median()
-        med_y = train_metrics[axis_y].median()
-        if med_x is None or med_y is None:
-            continue
-
-        test_strata = Irregularity.assign_strata(
-            case_metrics.filter(pl.col("stay_id").is_in(test["stay_id"].to_list()))
-            .select(["stay_id", axis_x, axis_y])
-            .drop_nulls([axis_x, axis_y]),
-            axis_x,
-            axis_y,
-            med_x,
-            med_y,
-        ).select(["stay_id", "irregularity_stratum"])
+        test_strata = _test_strata(case_metrics, test)
 
         overall_prevalence = test[OUTCOME_COL].mean()
         if overall_prevalence is not None and not np.isnan(overall_prevalence):

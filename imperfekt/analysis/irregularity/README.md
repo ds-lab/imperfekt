@@ -57,9 +57,8 @@ Irregularity
 │   ├── burstiness()                  # Burstiness coefficient per case and globally
 │   ├── interval_autocorrelation()    # Autocorrelation of the interval sequence
 │   ├── case_entropy_adherence()    # Per-case Shannon entropy and adherence rate
-│   ├── case_metrics()                # Case-level metrics (+ optional Q_alpha–Q_delta quadrants)
-│   ├── run()                         # Execute all analyses
-│   └── assign_strata() [static]      # Apply pre-computed median thresholds to assign quadrants
+│   ├── case_metrics()                # Case-level metrics, one row per case
+│   └── run()                         # Execute all analyses
 │
 └── results: IrregularityResults
     ├── ins_case_statistics: pl.DataFrame
@@ -71,7 +70,6 @@ Irregularity
     ├── ia_autocorrelation: pl.DataFrame
     ├── ea_case_entropy_adherence: pl.DataFrame
     ├── cm_case_metrics: pl.DataFrame
-    ├── cm_pairwise_correlations: pl.DataFrame
     └── plots: IrregularityPlots
         ├── ins_cv_violin
         ├── domf_interval_frequency_bar
@@ -267,8 +265,7 @@ where $\delta_i^* = b_i^* \cdot r$ is the center of case $i$'s own dominant bin 
 
 ### 6. Case-Level Irregularity Metrics (`case_metrics`)
 
-Computes the four canonical case-level irregularity metrics — one row per case — and
-optionally assigns each case to an irregularity quadrant.
+Computes the four canonical case-level irregularity metrics — one row per case.
 
 Independent of `interval_statistics()` and `case_entropy_adherence()`; it neither needs nor runs
 them. A case with at most one observation occasion gets a row with null metrics.
@@ -297,31 +294,15 @@ $K_{\text{interval}}$ the number of distinct interval bins and $p_k$ the empiric
 | `bin_resolution_seconds` | 60.0 | Bin width for entropy/adherence computation |
 | `adherence_tolerance` | 0.5 | Fractional tolerance $\epsilon$ for `interval_adh_rate` |
 | `min_intervals` | 2 | Minimum intervals for entropy/adherence |
-| `stratify` | `False` | Also assign irregularity quadrants (see below) |
 | `save_results` | `True` | Write CSVs to `save_path` |
 
-#### Optional stratification (`stratify=True`)
+#### Strata
 
-**Orthogonal Axis Stratification**: all pairwise Spearman rank correlations between the four
-metrics are computed, the pair $(x, y)$ with the smallest $\lvert\rho\rvert$ (most independent)
-is selected, and both axes are median-bisected:
-
-| Quadrant | Axis-x | Axis-y |
-|----------|--------|--------|
-| $Q_{\alpha}$ | low irregularity | low irregularity |
-| $Q_{\beta}$ | high irregularity | low irregularity |
-| $Q_{\gamma}$ | low irregularity | high irregularity |
-| $Q_{\delta}$ | high irregularity | high irregularity |
-
-For `interval_adh_rate`, "high irregularity" means **below** the median. Unlike the intra- and
-inter-variable modules there is no `Q_complete` — every case with at least two observations has
-an observation rhythm.
-
-> **Stratification is off by default.** The quadrant thresholds are fitted to whichever cohort is
-> passed in, so labels from separately-fitted cohorts are **not** comparable — a $Q_{\delta}$ in
-> one cohort is not a $Q_{\delta}$ in another. To compare cohorts, either compare the raw metrics
-> (see [Group Comparison](../README.md)) or fit thresholds once on the pooled data and apply them
-> with `assign_strata()`.
+Strata are not part of `case_metrics()`. Pass the long table (`imperfekt.case_metrics(df)`) to
+`imperfekt.stratify(cm, "irregularity")`, which median-bisects the least-correlated pair of the four
+metrics into $Q_{\alpha}$–$Q_{\delta}$ (for `interval_adh_rate`, "high irregularity" means
+**below** the median; there is no `Q_complete`). Fitting and applying external thresholds are
+described in [Strata](../README.md#strata).
 
 #### Output
 
@@ -333,55 +314,6 @@ an observation rhythm.
 | `interval_qcod` | Per-case quartile coefficient of dispersion |
 | `interval_adh_rate` | Per-case adherence to own dominant rhythm |
 | `interval_entropy` | Per-case normalized Shannon entropy of intervals |
-
-With `stratify=True`, these additional columns are appended:
-
-| Field | Description |
-|-------|-------------|
-| `axis_x`, `axis_y` | Names of the selected least-correlated axis pair |
-| `axis_pair_corr` | Spearman correlation of the selected pair |
-| `axis_x_median_threshold` | Median threshold used to bisect axis-x |
-| `axis_y_median_threshold` | Median threshold used to bisect axis-y |
-| `irregularity_stratum` | $Q_{\alpha}$ / $Q_{\beta}$ / $Q_{\gamma}$ / $Q_{\delta}$ |
-
-**`cm_pairwise_correlations`** — all pairwise axis correlations used for selection, sorted by
-ascending `abs_corr`. `None` unless `stratify=True`.
-
----
-
-### 7. Quadrant Assignment Helper (`assign_strata`)
-
-A `@staticmethod` that applies pre-computed median thresholds to any DataFrame and returns it with an `irregularity_stratum` column added. Used internally by `case_metrics(stratify=True)` and available for external callers that need to assign quadrants to a held-out subset (e.g. a CV test fold) using thresholds derived from a training subset.
-
-```python
-Irregularity.assign_strata(df, axis_x, axis_y, x_median, y_median)
-```
-
-#### Why medians are passed in, not computed here
-
-The method deliberately does **not** compute the medians itself. In a cross-validation loop the medians must be fit on the **training fold** and then applied to the **test fold** — computing them inside this method would force using the same data for both, leaking test-set information into the threshold.
-
-#### Parameters
-
-| Parameter | Description |
-|-----------|-------------|
-| `df` | Any `pl.DataFrame` that contains `axis_x` and `axis_y` columns |
-| `axis_x` | Name of the first axis column |
-| `axis_y` | Name of the second axis column |
-| `x_median` | Threshold for axis-x, fit on the reference population (e.g. training fold) |
-| `y_median` | Threshold for axis-y, fit on the reference population |
-
-#### Axis direction
-
-`adherence_rate` is inverted: values **below** the median count as high irregularity. All other axes follow the standard direction (above median = high irregularity). This is encoded in the class constant `Irregularity.INVERTED_AXES`.
-
-#### Output
-
-Returns `df` with one additional column:
-
-| Column | Values |
-|--------|--------|
-| `irregularity_stratum` | `Q_alpha` / `Q_beta` / `Q_gamma` / `Q_delta`, or `null` for rows where either axis value is null |
 
 ---
 
@@ -408,7 +340,7 @@ analysis = Irregularity(
     renderer="notebook_connected",
 )
 
-# Run all analyses (including case metrics and stratification)
+# Run all analyses (including case metrics)
 analysis.run(
     save_results=True,
     bin_resolution_seconds=60.0,
@@ -420,23 +352,20 @@ analysis.run(
 print(analysis.results.ins_case_statistics)  # CV and interval stats per case
 print(analysis.results.bu_case_burstiness)  # Burstiness per case
 print(analysis.results.ea_case_entropy_adherence)  # Entropy and adherence per case
-print(analysis.results.cm_case_metrics)  # Per-case metrics (+ quadrant strata)
-print(analysis.results.cm_pairwise_correlations)  # Axis selection correlation table
+print(analysis.results.cm_case_metrics)  # Per-case metrics
 print(analysis.results.domf_frequency_summary)  # Global dominant frequency
 print(analysis.results.ia_autocorrelation)  # Global interval autocorrelation
 
 # Run individual analyses and chain
-analysis.interval_statistics().case_entropy_adherence().case_metrics(stratify=True)
+analysis.interval_statistics().case_entropy_adherence().case_metrics()
 
-# Apply pre-fit thresholds to a held-out subset (e.g. a CV test fold)
-case_metrics = analysis.results.cm_case_metrics  # contains axis_x, axis_y columns
-axis_x = case_metrics["axis_x"][0]
-axis_y = case_metrics["axis_y"][0]
-train_median_x = train_df[axis_x].median()
-train_median_y = train_df[axis_y].median()
-test_with_strata = Irregularity.assign_strata(
-    test_df, axis_x, axis_y, train_median_x, train_median_y
-)
+# Strata: fit on a training cohort, apply the thresholds to a held-out one
+import imperfekt
+
+cm_train = imperfekt.case_metrics(train_df, id_col="patient", clock_col="time")
+cm_test = imperfekt.case_metrics(test_df, id_col="patient", clock_col="time")
+_, thresholds = imperfekt.stratify(cm_train, "irregularity", id_col="patient")
+test_labels, _ = imperfekt.stratify(cm_test, "irregularity", thresholds=thresholds, id_col="patient")
 ```
 
 ---

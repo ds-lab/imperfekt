@@ -21,7 +21,6 @@ from imperfekt.analysis.intervariable import (
 from imperfekt.analysis.utils import (
     masking,
     pretty_printing,
-    stratification,
     visualization_utils,
 )
 from imperfekt.config.global_settings import VITALS
@@ -56,7 +55,6 @@ class IntervariableResults:
         self.ac_asymmetric_statistical_results: dict[str, pl.DataFrame] = {}
         self.ac_asymmetric_crosscorrelation: dict[str, pl.DataFrame] = {}
         self.cm_case_metrics: pl.DataFrame | None = None
-        self.cm_pairwise_correlations: pl.DataFrame | None = None
         # Plots
         self.plots = IntervariablePlots()
 
@@ -167,11 +165,6 @@ class IntervariableImperfection:
         "max_pair_overlap",
         "pattern_entropy",
     ]
-    # Axes where a *lower* value means *more* imperfect (none for intervariable — all higher = more imperfect)
-    INVERTED_AXES: frozenset = frozenset()
-    # Output column of assign_strata, and the metric identifying zero-imperfection rows
-    STRATUM_COL: str = "intervariable_stratum"
-    COMPLETE_COL: str = "avg_indicated_pct"
 
     def __init__(
         self,
@@ -1013,7 +1006,7 @@ class IntervariableImperfection:
             print(traceback.format_exc())
             print(f"🚩Error in asymmetric lagged cross-correlation analysis: {e}")
         try:
-            self.case_metrics(stratify=False, save_results=save_results)
+            self.case_metrics(save_results=save_results)
         except Exception as e:
             print(traceback.format_exc())
             print(f"🚩Error in case metrics: {e}")
@@ -1144,47 +1137,8 @@ class IntervariableImperfection:
 
         return summary
 
-    @staticmethod
-    def assign_strata(
-        df: pl.DataFrame,
-        axis_x: str,
-        axis_y: str,
-        x_median: float,
-        y_median: float,
-    ) -> pl.DataFrame:
-        """
-        Assign each row to an intervariable imperfection quadrant by median-bisecting two axes.
-
-        Returns df with an added "intervariable_stratum" column
-        (Q_complete / Q_alpha / Q_beta / Q_gamma / Q_delta / null).
-
-        Q_complete is assigned to cases with avg_indicated_pct == 0 (no missingness).
-        All axes: higher = more imperfect (no inverted axes).
-
-        Thin wrapper over stratification.assign_strata() supplying this module's
-        conventions.
-
-        Parameters:
-            df (pl.DataFrame): Input DataFrame containing the axis columns and avg_indicated_pct.
-            axis_x (str): Column name for the x-axis metric.
-            axis_y (str): Column name for the y-axis metric.
-            x_median (float): Median threshold for the x-axis.
-            y_median (float): Median threshold for the y-axis.
-        """
-        return stratification.assign_strata(
-            df,
-            axis_x,
-            axis_y,
-            x_median,
-            y_median,
-            stratum_col=IntervariableImperfection.STRATUM_COL,
-            inverted_axes=IntervariableImperfection.INVERTED_AXES,
-            complete_col=IntervariableImperfection.COMPLETE_COL,
-        )
-
     def case_metrics(
         self,
-        stratify: bool = False,
         save_results: bool = True,
     ) -> "IntervariableImperfection":
         """
@@ -1204,21 +1158,16 @@ class IntervariableImperfection:
             pattern_entropy   : Shannon entropy of the row-level co-dropout bitmask
                                 patterns, normalized by log2 of the number of patterns
 
-        With stratify=True, each case is additionally assigned to an imperfection stratum:
-        Q_complete for cases with no imperfection, otherwise the Q_alpha / Q_beta /
-        Q_gamma / Q_delta quadrant obtained by median-bisecting the least-correlated
-        (most orthogonal) pair of the above metrics.
+        Strata are not part of this method: pass ``imperfekt.case_metrics`` output to
+        ``imperfekt.stratify``.
 
         Computed by intervariable.case.case_metrics() on this object's mask (the rows chosen by
         ``rows``); row_statistics() does not have to run first and nothing is plotted.
 
         Results stored in:
-            self.results.cm_case_metrics          — one row per case
-            self.results.cm_pairwise_correlations — correlation table used to select axes,
-                                                    None unless stratify=True
+            self.results.cm_case_metrics — one row per case
 
         Parameters:
-            stratify (bool): Also assign imperfection strata. Defaults to False.
             save_results (bool): Whether to save CSVs to save_path.
 
         Returns:
@@ -1232,69 +1181,9 @@ class IntervariableImperfection:
 
         base = case_module.case_metrics(mask=self.mask, cols=self.cols, id_col=self.id_col)
 
-        metric_cols = [self.id_col, *self.CASE_METRIC_COLS]
-
-        if not stratify:
-            self.results.cm_case_metrics = base.select(metric_cols)
-            self.results.cm_pairwise_correlations = None
-            if save_results and path:
-                self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
-            return self
-
-        # Axis selection and median computation are done on imperfect cases only.
-        # Q_complete cases (avg_indicated_pct == 0) are structurally excluded from
-        # quadrant assignment and would bias the median thresholds if included.
-        imperfect_base = base.filter(pl.col("avg_indicated_pct") > 0)
-
-        corr_table = stratification.pairwise_axis_correlations(
-            imperfect_base, self.CASE_METRIC_COLS
-        )
-        self.results.cm_pairwise_correlations = corr_table
-
-        # Thresholds are fitted on imperfect cases only, so Q_complete cases do not drag
-        # the medians down, but every case gets labelled.
-        scores, axis_x, axis_y, selected_corr = stratification.fit_and_stratify(
-            base,
-            fit_df=imperfect_base,
-            corr_table=corr_table,
-            assign_fn=self.assign_strata,
-            stratum_col=self.STRATUM_COL,
-            fallback_x="avg_indicated_pct",
-            fallback_y="breadth",
-        )
-
-        scores = scores.select(
-            [
-                *metric_cols,
-                "axis_x",
-                "axis_y",
-                "axis_pair_corr",
-                "axis_x_median_threshold",
-                "axis_y_median_threshold",
-                "intervariable_stratum",
-            ]
-        )
-        self.results.cm_case_metrics = scores
-
-        if self.renderer:
-            stratified = scores.filter(pl.col("intervariable_stratum").is_not_null())
-            total = len(stratified)
-            prevalence = (
-                stratified.group_by("intervariable_stratum")
-                .agg(pl.len().alias("n"))
-                .with_columns((pl.col("n") / total * 100).round(1).alias("pct"))
-                .sort("intervariable_stratum")
-            )
-            pretty_printing.rich_info(
-                f"Intervariable case metrics — selected axes: {axis_x} × {axis_y} "
-                f"(corr={selected_corr:.3f})"
-            )
-            print(prevalence)
-
+        self.results.cm_case_metrics = base.select([self.id_col, *self.CASE_METRIC_COLS])
         if save_results and path:
-            scores.write_csv(path / "case_metrics.csv")
-            corr_table.write_csv(path / "pairwise_axis_correlations.csv")
-
+            self.results.cm_case_metrics.write_csv(path / "case_metrics.csv")
         return self
 
     def _restrict_to_occasions(self):

@@ -35,13 +35,15 @@ imp = Imperfekt(
 imp.run(save_results=SAVE_RESULTS, cheap_mode=CHEAP_MODE)
 # %%
 # Run the grouped analysis
-# This will run the full analysis for each unique value in the 'ed_icd_chapter' column.
-# e.g., Results for the 'X' group will be in './analysis_results/X/'
+# analysis_mode="full" runs the analysis for each unique value in the 'ed_icd_chapter' column.
+# e.g., Results for the 'X' group will be in './analysis_results/X/'.
+# The default analysis_mode="metrics" instead computes the case metrics once and compares groups.
 diagnosis_df = pl.read_parquet(data_path / "ed_icd.parquet")
 imp.run_grouped_analysis(
     annotation_df=diagnosis_df,
     annotation_col="ed_icd_chapter",
     save_results=SAVE_RESULTS,
+    analysis_mode="full",
     addition_to_title="ED ICD Chapter",
     cheap_mode=CHEAP_MODE,  # Cheap mode only performs a subset of the full analysis which includes basic statistics and correlation analyses
 )

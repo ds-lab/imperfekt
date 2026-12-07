@@ -103,7 +103,7 @@ def test_irregularity_gridded_equals_raw(raw, gridded):
     on_raw = imperfekt(raw).irregularity
     on_grid = imperfekt(gridded).irregularity
     for irr in (on_raw, on_grid):
-        irr.case_metrics(stratify=False, save_results=False)
+        irr.case_metrics(save_results=False)
         irr.dominant_frequency(save_results=False)
         irr.interval_statistics(save_results=False)
 
@@ -305,10 +305,16 @@ def annotated(df: pl.DataFrame) -> pl.DataFrame:
 
 @pytest.mark.parametrize("rows", ["occasions", "all"])
 def test_grouped_analysis_passes_rows_through(gridded, rows):
+    full = imperfekt(annotated(gridded), intervariable_rows=rows)
+    full.run_grouped_analysis(
+        annotation_col="label", save_results=False, cheap_mode=True, analysis_mode="full"
+    )
+    assert full.group_results
+    assert all(child.intervariable.rows == rows for child in full.group_results.values())
+
     imp = imperfekt(annotated(gridded), intervariable_rows=rows)
     imp.run_grouped_analysis(annotation_col="label", save_results=False, n_bootstrap=50)
 
-    assert all(child.intervariable.rows == rows for child in imp.group_results.values())
     irregularity = imp.group_comparison_results.filter(pl.col("aspect") == "irregularity")
     assert irregularity.height == 4
     skipped = irregularity["skipped_reason"].drop_nulls().to_list()

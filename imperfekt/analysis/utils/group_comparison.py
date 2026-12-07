@@ -5,6 +5,7 @@ import scipy.stats as stats
 from imperfekt.analysis.utils import pretty_printing
 from imperfekt.analysis.utils.kruskal_wallis import kruskal_wallis_effect_size_ci
 from imperfekt.analysis.utils.statistics_utils import (
+    benjamini_hochberg,
     cliffs_delta_ci,
     hodges_lehmann,
     hodges_lehmann_ci,
@@ -12,6 +13,19 @@ from imperfekt.analysis.utils.statistics_utils import (
 
 # Minimum defined values a metric needs in every group to be testable
 MIN_DEFINED_PER_GROUP = 3
+
+# (aspect, facet column, FDR family) in the order the aspects are compared.
+#
+# Two families, corrected separately: the observed-value metrics answer a different
+# question (does the case-mix differ?) from the imperfection metrics (does the data
+# quality differ?). Folding them into one family would inflate the q-values of the
+# primary imperfection findings purely as a side effect of also describing the cohort.
+_ASPECTS = (
+    ("preliminary", "variable", "observed_values"),
+    ("intravariable", "variable", "imperfection"),
+    ("intervariable", None, "imperfection"),
+    ("irregularity", None, "imperfection"),
+)
 
 # Schema of the pairwise post-hoc frame, used to build a correctly-typed empty result
 POSTHOC_SCHEMA = {
@@ -177,7 +191,7 @@ def _definedness_p_value(
         return float("nan")
 
 
-def compare_groups(
+def _compare_frames(
     frames: dict[str, pl.DataFrame],
     metric_cols: list[str],
     alpha: float = 0.05,
@@ -421,3 +435,195 @@ def posthoc_pairwise(
     if not rows:
         return pl.DataFrame(schema=POSTHOC_SCHEMA)
     return pl.DataFrame(rows, infer_schema_length=None)
+
+
+def _fdr_by_family(results: pl.DataFrame, p_col: str) -> np.ndarray:
+    """
+    Benjamini-Hochberg applied separately within each FDR family.
+
+    A multiplicity correction controls the error rate over the set of hypotheses that
+    answer one question. The observed-value metrics ask whether the cohorts differ;
+    the imperfection metrics ask whether their data quality differs. Correcting them
+    together would mean that describing the cohort more thoroughly raises the
+    q-values of the imperfection findings, which is not a real loss of evidence.
+
+    Parameters:
+        results (pl.DataFrame): Comparison frame carrying a "family" column.
+        p_col (str): Column of uncorrected p-values to correct.
+
+    Returns:
+        np.ndarray: q-values in the input row order; NaN where the p-value was NaN.
+    """
+    p_values = results[p_col].to_numpy().astype(float)
+    families = results["family"].to_numpy()
+    q_values = np.full(p_values.shape, np.nan)
+    for family in np.unique(families):
+        idx = np.flatnonzero(families == family)
+        q_values[idx] = benjamini_hochberg(p_values[idx])
+    return q_values
+
+
+def _group_frames(
+    case_long: pl.DataFrame,
+    groups: pl.DataFrame,
+    aspect: str,
+    facet_col: str | None,
+    id_col: str,
+    min_cases: int,
+) -> tuple[dict[str, pl.DataFrame], list[str]]:
+    """One aspect's wide per-case frame per group, and the metric columns; small groups dropped."""
+    long = case_long.filter(pl.col("aspect") == aspect)
+    index = [id_col, facet_col] if facet_col else [id_col]
+    wide = long.pivot(on="metric", index=index, values="value")
+    metric_cols = [c for c in wide.columns if c not in index]
+
+    frames = {}
+    for group in sorted(groups["group"].unique().to_list(), key=str):
+        group_ids = groups.filter(pl.col("group") == group).select(id_col)
+        frame = wide.join(group_ids, on=id_col, how="semi")
+        n_ids = frame[id_col].n_unique()
+        if n_ids < min_cases:
+            pretty_printing.rich_warning(
+                f"Group '{group}' has only {n_ids} case(s) with {aspect} metrics — "
+                "excluded from the comparison."
+            )
+            continue
+        frames[str(group)] = frame
+    return frames, metric_cols
+
+
+def compare_groups(
+    case_long: pl.DataFrame,
+    groups: pl.DataFrame,
+    *,
+    id_col: str = "id",
+    alpha: float = 0.05,
+    n_bootstrap: int = 1000,
+    min_cases: int = 3,
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """
+    Test whether the case-level metrics differ between groups.
+
+    For every metric of every aspect, compares the per-case values across groups with a
+    rank-based test (Mann-Whitney for two groups, Kruskal-Wallis for more) and reports
+    the magnitude as an effect size with a confidence interval; for two groups the
+    Hodges-Lehmann median difference gives the direction in the metric's own units.
+
+    Benjamini-Hochberg FDR correction is applied per family of tests: the imperfection
+    metrics (intravariable, intervariable, irregularity) and the metrics of the observed
+    values (preliminary) are corrected separately, across all variables and metrics within
+    each family. For more than two groups, pairwise DSCF post-hoc tests run only for
+    metrics whose omnibus survives the correction.
+
+    A group with fewer than ``min_cases`` cases is excluded with a warning; an aspect with
+    fewer than two usable groups is skipped.
+
+    Parameters:
+        case_long (pl.DataFrame): Output of ``imperfekt.case_metrics``.
+        groups (pl.DataFrame): Columns ``id_col`` and ``group``, one row per case.
+        id_col (str): Case identifier column.
+        alpha (float): Significance level for the q-values.
+        n_bootstrap (int): Bootstrap resamples for the Kruskal-Wallis eta-squared CI.
+            Unused for two groups, where Cliff's delta gets an analytic interval.
+        min_cases (int): Minimum cases a group needs in an aspect.
+
+    Returns:
+        tuple: (descriptives per aspect/variable/metric/group, results per
+            aspect/variable/metric incl. q_value, definedness_q_value and significant,
+            posthoc per group pair; empty for two groups). All three are empty frames when
+            no aspect had two usable groups.
+    """
+    groups = groups.select(id_col, "group").drop_nulls().unique(subset=[id_col])
+    descriptives, comparisons = [], []
+    aspect_frames: dict[str, tuple[dict, str | None]] = {}
+
+    present = set(case_long["aspect"].unique().to_list())
+    for aspect, facet_col, family in _ASPECTS:
+        if aspect not in present:
+            continue
+        frames, metric_cols = _group_frames(case_long, groups, aspect, facet_col, id_col, min_cases)
+        if len(frames) < 2:
+            pretty_printing.rich_warning(
+                f"Fewer than 2 usable groups for the {aspect} comparison — skipping it."
+            )
+            continue
+        aspect_frames[aspect] = (frames, facet_col)
+        descriptives.append(
+            describe_groups(frames, metric_cols, facet_col=facet_col, aspect=aspect).with_columns(
+                pl.lit(family).alias("family")
+            )
+        )
+        comparisons.append(
+            _compare_frames(
+                frames,
+                metric_cols,
+                alpha=alpha,
+                facet_col=facet_col,
+                aspect=aspect,
+                n_bootstrap=n_bootstrap,
+            ).with_columns(pl.lit(family).alias("family"))
+        )
+
+    if not comparisons:
+        pretty_printing.rich_warning(
+            "No aspect had enough usable groups — no group comparison was performed."
+        )
+        return (
+            pl.DataFrame(),
+            pl.DataFrame(),
+            pl.DataFrame(),
+        )
+
+    results = pl.concat(comparisons, how="vertical_relaxed")
+    results = results.with_columns(
+        pl.Series("q_value", _fdr_by_family(results, "p_value")),
+        pl.Series("definedness_q_value", _fdr_by_family(results, "definedness_p_value")),
+    ).with_columns((pl.col("q_value") < alpha).fill_null(False).alias("significant"))
+
+    return (
+        pl.concat(descriptives, how="vertical_relaxed"),
+        results,
+        _run_posthoc(results, aspect_frames),
+    )
+
+
+def _run_posthoc(results: pl.DataFrame, aspect_frames: dict) -> pl.DataFrame:
+    """
+    Pairwise post-hoc tests for metrics whose omnibus survived FDR correction.
+
+    Only relevant with more than two groups; with two, the omnibus already is the
+    pairwise comparison. Gating on the omnibus is what keeps the pairwise error rate
+    contained.
+
+    Parameters:
+        results (pl.DataFrame): The FDR-corrected comparison frame.
+        aspect_frames (dict): aspect -> (group frames, facet column).
+
+    Returns:
+        pl.DataFrame: Pairwise comparisons with FDR-corrected q-values.
+    """
+    surviving = results.filter(
+        (pl.col("n_groups") > 2) & pl.col("significant") & pl.col("skipped_reason").is_null()
+    )
+    if surviving.height == 0:
+        return pl.DataFrame(schema={**POSTHOC_SCHEMA, "family": pl.Utf8, "q_value": pl.Float64})
+
+    posthoc_frames = []
+    for row in surviving.iter_rows(named=True):
+        frames, facet_col = aspect_frames[row["aspect"]]
+        posthoc_frames.append(
+            posthoc_pairwise(
+                frames,
+                metric=row["metric"],
+                facet_col=facet_col,
+                facet_value=row["variable"],
+                aspect=row["aspect"],
+            ).with_columns(pl.lit(row["family"]).alias("family"))
+        )
+
+    posthoc = pl.concat(posthoc_frames, how="vertical_relaxed")
+    if posthoc.height == 0:
+        return posthoc.with_columns(pl.lit(None).cast(pl.Float64).alias("q_value"))
+
+    # Split by family for the same reason the omnibus q-values are.
+    return posthoc.with_columns(pl.Series("q_value", _fdr_by_family(posthoc, "p_value")))

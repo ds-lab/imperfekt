@@ -14,6 +14,8 @@ from imperfekt.analysis.intervariable.intervariable import IntervariableImperfec
 from imperfekt.analysis.intravariable.intravariable import IntravariableImperfection
 from imperfekt.analysis.irregularity.irregularity import Irregularity
 from imperfekt.analysis.preliminary.preliminary import Preliminary
+from imperfekt.analysis.utils.group_comparison import compare_groups
+from imperfekt.analysis.utils.stratification import stratify
 from imperfekt.features.core import FeatureGenerator
 
 __version__ = "0.8.0"
@@ -25,6 +27,8 @@ __all__ = [
     "Preliminary",
     "FeatureGenerator",
     "case_metrics",
+    "compare_groups",
+    "stratify",
     "datasets",
     "__version__",
 ]

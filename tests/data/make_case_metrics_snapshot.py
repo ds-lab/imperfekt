@@ -2,6 +2,7 @@
 
 Run once with the pre-refactor code (``uv run python tests/data/make_case_metrics_snapshot.py``).
 Output is the long format id | aspect | variable | metric | value.
+Historical generator: it only runs on v0.8.0 code (it relies on ``case_metrics(stratify=...)``).
 """
 
 from pathlib import Path

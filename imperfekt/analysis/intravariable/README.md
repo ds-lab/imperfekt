@@ -58,7 +58,7 @@ IntravariableImperfection
 │   ├── autocorrelation()             # Temporal autocorrelation of imperfection
 │   ├── windowed_significance()       # Values near imperfect instances
 │   ├── date_time_statistics()        # Temporal distribution patterns
-│   ├── case_metrics()                # Per-(case × variable) metrics (+ 2 optional strata)
+│   ├── case_metrics()                # Per-(case × variable) metrics
 │   ├── run()                         # Execute all analyses
 │   └── generate_html_report()        # Create HTML summary
 │
@@ -76,9 +76,7 @@ IntravariableImperfection
     ├── ws_observations_around_indicated: dict
     ├── ws_mwu_result: pl.DataFrame
     ├── dt_date_time_statistics: dict
-    ├── cm_case_metrics: pl.DataFrame                      # one row per (case × variable), both strata
-    ├── cm_pairwise_correlations: dict[str, pl.DataFrame]  # per-variable axis correlations
-    ├── cm_cross_variable_correlations: pl.DataFrame       # same-metric cross-variable pairs
+    ├── cm_case_metrics: pl.DataFrame                      # one row per (case × variable)
     └── plots: IntravariablePlots
 ```
 
@@ -361,7 +359,7 @@ Analyzes imperfection patterns by calendar/clock time to detect **provider-level
 ### 7. Case-Level Metrics (`case_metrics`)
 
 Computes the four canonical case-level intravariable metrics — one row per (case × variable) —
-and optionally assigns **two independent stratifications** to that same frame.
+stored in `results.cm_case_metrics`.
 
 Independent of `column_statistics()` and `gap_statistics()`; it neither needs nor runs them.
 
@@ -393,69 +391,19 @@ of it there is, which is why it has no "more imperfect" direction.
 | `bin_resolution_seconds` | 60.0 | Bin width for entropy/adherence computation |
 | `adherence_tolerance` | 0.5 | Fractional tolerance $\epsilon$ for `gap_adh_rate` |
 | `min_intervals` | 2 | Minimum gaps for `gap_adh_rate` and `gap_entropy` |
-| `stratify` | `False` | Also assign imperfection strata (see below) |
 | `save_results` | `True` | Write CSVs to `save_path` |
 
-#### Optional stratification (`stratify=True`)
+#### Strata
 
-| Stratum | Meaning |
-|---------|---------|
-| `Q_complete` | No imperfection for this case and variable |
-| `Q_alpha` | Low imperfection on both selected axes |
-| `Q_beta` | High on axis X, low on axis Y |
-| `Q_gamma` | Low on axis X, high on axis Y |
-| `Q_delta` | High imperfection on both axes |
-
-**Axis selection.** Before computing correlations, axes that are near-constant (more than 50 % of
-values equal to the median) are excluded for that variable, as they cannot meaningfully bisect the
-population. All pairwise Spearman rank correlations are then computed across the remaining axes,
-and the pair with the **lowest absolute correlation** (most orthogonal) is selected. Selection is
-performed independently per variable. The full correlation table is stored in
-`results.cm_pairwise_correlations`.
-
-**Median bisection.** The selected axes are split at their medians — computed over imperfect cases
-only, so `Q_complete` cases do not bias the thresholds — to produce the four quadrants. Medians are
-passed as parameters to `assign_strata()`, enabling leakage-free cross-validation: fit medians on
-the training fold, apply to the held-out test fold.
-
-#### Two stratifications, one frame
-
-The same metrics answer two different questions, so `stratify=True` produces both. They differ in
-what gets paired, and therefore in what a label means:
-
-| Column | Granularity | Axes are… | Example pair |
-|--------|-------------|-----------|--------------|
-| `imperfection_stratum` | per (case × variable) | two **different metrics** of **one variable** | `hr`: `indicated_pct` × `gap_entropy` |
-| `cross_variable_stratum` | per **case** | **one metric** across **two variables** | `hr_gap_entropy` × `sbp_gap_entropy` |
-
-The per-variable pass fits axes independently for each variable, so a case's label varies across
-its rows. The cross-variable pass fits one axis pair for the whole cohort and yields one label per
-case, which is repeated across that case's rows. Its candidate pairs are restricted to the *same*
-metric on two *different* variables — pairing two metrics is the per-variable pass's job, and
-mixing the two would make the quadrants uninterpretable. It needs at least two variables; with
-fewer it is skipped with a warning and the column is null.
-
-Cross-variable provenance columns are prefixed `cv_` so both fits are recorded side by side.
-`Q_complete` also means something slightly different in each: no imperfection in *that variable*
-for the per-variable pass, versus no imperfection in *any* variable for the cross-variable one.
-
-> **Stratification is off by default.** The quadrant thresholds are fitted to whichever cohort is
-> passed in, so labels from separately-fitted cohorts are **not** comparable. To compare cohorts,
-> either compare the raw metrics (see [Group Comparison](../README.md)) or fit thresholds once on
-> the pooled data and apply them with `assign_strata()` / `assign_strata_cross_variable()`.
+Strata are not part of `case_metrics()`. Pass the long table (`imperfekt.case_metrics(df)`) to
+`imperfekt.stratify`: `stratify(cm, "intravariable", variable="hr")` pairs two different metrics of
+one variable, and `stratify(cm, "cross_variable")` pairs one metric across two variables. Fitting,
+applying external thresholds and the `Q_*` labels are described in
+[Strata](../README.md#strata).
 
 #### Output
 
-- `results.cm_case_metrics` — one row per (case × variable) with the four metrics. With
-  `stratify=True`, additionally `axis_x`, `axis_y`, `axis_pair_corr`,
-  `axis_x_median_threshold`, `axis_y_median_threshold`, `imperfection_stratum`, and the
-  `cv_`-prefixed equivalents plus `cross_variable_stratum`.
-- `results.cm_pairwise_correlations` — dict keyed by variable name, each a correlation table used
-  for per-variable axis selection.
-- `results.cm_cross_variable_correlations` — the same-metric cross-variable candidate pairs,
-  most orthogonal first.
-
-  The latter two are `None` unless `stratify=True`.
+`results.cm_case_metrics` — one row per (case × variable) with the four metrics.
 
 ---
 

@@ -52,12 +52,14 @@ def test_grouped_analysis_uses_cohort_mask():
     v[first_b] = 120.0
     df = base.select("id", "clock").with_columns(
         pl.Series("v", v),
+        # Full mode runs the MCAR and MAR/MNAR tests: two columns, one with a known vital name.
+        pl.Series("heartrate", 50.0 + rng.normal(0, 5, n)),
         pl.Series("grp", np.where(wide, "B", "A")),
     )
 
     parent = Imperfekt(
         df,
-        cols=["v"],
+        cols=["v", "heartrate"],
         imperfection="plausibility",
         renderer=None,
         save_path=None,
@@ -70,7 +72,9 @@ def test_grouped_analysis_uses_cohort_mask():
         == 1
     )  # precondition: cohort flags it
 
-    parent.run_grouped_analysis(annotation_col="grp", save_results=False)
+    parent.run_grouped_analysis(
+        annotation_col="grp", save_results=False, analysis_mode="full", cheap_mode=True
+    )
 
     group_ids = {g: df.filter(pl.col("grp") == g)["id"].unique().to_list() for g in ("A", "B")}
     for g in ("A", "B"):
