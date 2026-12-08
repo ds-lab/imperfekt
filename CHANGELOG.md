@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+First stable release. The analysis API was cleaned up between 0.8 and 1.0 without deprecation
+aliases; the guiding principle is that every case counts equally. The details are in the sections
+of 0.9.0, 0.10.0 and 1.0.0 below.
+
+### Migrating from 0.8
+
+| 0.8 | 1.0 |
+|---|---|
+| `IntravariableImperfection`, `IntervariableImperfection` | `Intravariable`, `Intervariable` |
+| `case_metrics(stratify=...)`, `assign_strata()`, strata columns in `cm_case_metrics` | `imperfekt.stratify(case_long, aspect, ...)` on the long table from `imperfekt.case_metrics(df)` |
+| group comparison inside `run_grouped_analysis` | `imperfekt.compare_groups(case_long, groups)`; `run_grouped_analysis(analysis_mode="metrics")` no longer fills `group_results` |
+| `case_metrics()` running `column_statistics()` / `gap_statistics()` / `row_statistics()` / `interval_statistics()` first | call those explicitly if you need their results |
+| `preliminary/case_metrics.py`, `compute_case_value_metrics` | `preliminary/case.py`, `case.case_metrics` |
+| pooled cohort figures (`*_summary.csv`, `cs_overall_statistics`, `gs_gap_dominant`, `rs_overall_statistics`, `ins_global_statistics`) | `imperfekt.summarize(case_long)` |
+| per-case tables `cs_case_level_statistics`, `rs_case_level_statistics`, `ins_case_statistics`, `ea_case_entropy_adherence` | `results.cm_case_metrics` |
+| `Irregularity.dominant_frequency()` | `interval_dominant_seconds`, `interval_adh_rate` in `case_metrics` |
+| `Irregularity.run()` computing burstiness; `gs_gap_burstiness` | call `Irregularity.burstiness()` explicitly; `bu_global_burstiness` is case-weighted |
+| `gap_statistics(bin_resolution_seconds=..., adherence_tolerance=...)` | pass them to `case_metrics()` |
+| `Preliminary.run(lags, use, save_results)` | `run(save_results, lags, use)`; every `run()` returns `self` |
+| `mwu_two_subgroups(...)` with `p_val`, `u_stat`, `significance` (also in `ws_mwu_result`, `ac_asymmetric_statistical_results`) | `cluster_col` is required; use `p_val_cluster` / `significance_cluster`; `effect_size` and CI are case-weighted |
+
+Results change without an API change in a few places: the Markov transition matrix and
+`clustered_rank_test` are case-weighted, gap entropy/adherence are null below `min_intervals`,
+`interval_qcod`/`iqr_seconds` use linear quartiles, and every case appears in every aspect's
+case table.
 
 ### Breaking
 
@@ -27,6 +53,12 @@
 - `Intravariable.windowed_significance()` no longer overwrites `self.df`, so `gap_returns()` works after it.
 - `little_mcar` drops rows with a null value that is not flagged in the mask (missing values under a plausibility mask) with a warning, instead of failing with a `LinAlgError`.
 - `little_mcar` returns NaN for Cramér's V (one pattern) and for the p-value (no degrees of freedom) instead of dividing by zero.
+- `asymmetric_correlation()` lost every pair when the data frame had columns outside `cols`
+  (`extract_observations_on_conditional` expected all of them in the mask).
+- `mar_mnar_test()` failed for variables without a known vital-sign normal range (any column
+  names other than the built-in vitals); the severity indicator is then 0.
+- `asymmetric_correlation()` with a renderer printed "Error analyzing ..." (and skipped the p-value)
+  when the lag-0 correlation was undefined, e.g. for a variable that is never missing.
 
 ## 0.10.0
 

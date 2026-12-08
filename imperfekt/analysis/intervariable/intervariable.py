@@ -705,7 +705,12 @@ class Intervariable(Aspect):
                     self.results.plots.ac_multi_boxplot[pair_key] = boxplot_fig
 
                     if self.renderer:
-                        print(f"  Correlation (lag=0): {stats_result['correlation']:.4f}")
+                        if stats_result["correlation"] is not None:
+                            print(f"  Correlation (lag=0): {stats_result['correlation']:.4f}")
+                        else:
+                            print(
+                                f"  Correlation (lag=0) undefined: {stats_result.get('correlation_error')}"
+                            )
                         mwu = stats_result.get("mann_whitney_u", {})
                         if "p_val_cluster" in mwu:
                             print(

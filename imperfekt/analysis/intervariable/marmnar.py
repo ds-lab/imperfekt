@@ -42,28 +42,27 @@ def compute_severity_indicators(df: pl.DataFrame, cols: list) -> pl.DataFrame:
     # Define normal ranges (based on National Early Warning Score)
     normal_ranges = VITALS.NORMAL_RANGES_MAR_MNAR_TEST
 
+    abnormal = [
+        ((pl.col(col) < normal_ranges[col][0]) | (pl.col(col) > normal_ranges[col][1])).cast(
+            pl.Int8
+        )
+        for col in cols
+        if col in normal_ranges
+    ]
+    improving = [
+        (pl.col(col) - pl.col(f"{col}_lag1") > 0).cast(pl.Int8)
+        for col in cols
+        if f"{col}_lag1" in df.columns
+    ]
+    # Variables without a known normal range (or without a lag) contribute nothing; a constant
+    # 0 keeps the predictor set the same for every dataset.
     severity_df = df.with_columns(
-        [
-            # Count abnormal
-            pl.sum_horizontal(
-                [
-                    (
-                        (pl.col(col) < normal_ranges[col][0])
-                        | (pl.col(col) > normal_ranges[col][1])
-                    ).cast(pl.Int8)
-                    for col in cols
-                    if col in normal_ranges
-                ]
-            ).alias("abnormal_count"),
-            # Simple trend: current vs previous
-            pl.sum_horizontal(
-                [
-                    (pl.col(col) - pl.col(f"{col}_lag1") > 0).cast(pl.Int8)
-                    for col in cols
-                    if f"{col}_lag1" in df.columns
-                ]
-            ).alias("improving_count"),
-        ]
+        (pl.sum_horizontal(abnormal) if abnormal else pl.lit(0, dtype=pl.Int8)).alias(
+            "abnormal_count"
+        ),
+        (pl.sum_horizontal(improving) if improving else pl.lit(0, dtype=pl.Int8)).alias(
+            "improving_count"
+        ),
     )
 
     return severity_df

@@ -1,22 +1,24 @@
 # %%
-import examples.sepsis_prediction.config as settings
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
 import polars as pl
 
+from imperfekt import datasets
 from imperfekt.analysis.imperfekt import Imperfekt
-from imperfekt.config.global_settings import VITALS
 
 pl.Config.set_tbl_cols(25)
 pl.Config.set_tbl_rows(24)
-path = settings.PATHS.get_nemsis_path(settings.VARIABLES.NEMSIS_YEAR_STR)
-data_path = path / "model_input"
-SAVE_RESULTS_PATH = path / "results" / "imperfekt_analysis"
+SAVE_RESULTS_PATH = Path(__file__).resolve().parent / "results" / "imperfekt_analysis"
 if not SAVE_RESULTS_PATH.exists():
     SAVE_RESULTS_PATH.mkdir(parents=True, exist_ok=True)
 RENDERER = None
 SAVE_RESULTS = True
 CHEAP_MODE = True
-cols = VITALS.PARAMS
-vitals_df = pl.read_parquet(data_path / "vitals.parquet")
+# Synthetic MAR data: 60 cases of unequal length, 5-minute sampling
+vitals_df = datasets.mar_df(n_cases=60, n_steps=(24, 72), seed=0)
+cols = [c for c in vitals_df.columns if c not in ("id", "clock")]
 print(vitals_df.height)
 print(f"Unique IDs: {vitals_df.select(pl.col('id').n_unique()).item()}")
 
@@ -24,7 +26,6 @@ imp = Imperfekt(
     df=vitals_df,
     id_col="id",
     clock_col="clock",
-    clock_no_col="clock_no",
     cols=cols,
     save_path=SAVE_RESULTS_PATH,
     plot_library="matplotlib",
@@ -35,33 +36,38 @@ imp = Imperfekt(
 imp.run(save_results=SAVE_RESULTS, cheap_mode=CHEAP_MODE)
 # %%
 # Run the grouped analysis
-# analysis_mode="full" runs the analysis for each unique value in the 'ed_icd_chapter' column.
+# analysis_mode="full" runs the analysis for each unique value in the 'group' column.
 # e.g., Results for the 'X' group will be in './analysis_results/X/'.
 # The default analysis_mode="metrics" instead computes the case metrics once and compares groups.
-diagnosis_df = pl.read_parquet(data_path / "ed_icd.parquet")
+rng = np.random.default_rng(0)
+ids = vitals_df["id"].unique(maintain_order=True)
+group_df = pl.DataFrame({"id": ids, "group": rng.choice(["A", "B", "C"], size=ids.len())})
 imp.run_grouped_analysis(
-    annotation_df=diagnosis_df,
-    annotation_col="ed_icd_chapter",
+    annotation_df=group_df,
+    annotation_col="group",
     save_results=SAVE_RESULTS,
     analysis_mode="full",
-    addition_to_title="ED ICD Chapter",
+    addition_to_title="Group",
     cheap_mode=CHEAP_MODE,  # Cheap mode only performs a subset of the full analysis which includes basic statistics and correlation analyses
 )
-# %% Run event-based analysis, here: NEMSIS procedures
+# %% Run event-based analysis, here: one synthetic event per case (at its median clock)
 # DF will be split into windows around each event occurrence
-interventions_df = pl.read_parquet(data_path / "interventions.parquet")
+events_df = (
+    vitals_df.group_by("id")
+    .agg(pl.col("clock").median())
+    .with_columns(pl.lit("synthetic_event").alias("event_name"))
+)
 
-intervention_list = [
-    "External ventricular defibrillation (procedure)",
-    "Cardiopulmonary resuscitation (procedure)",
-]
+event_list = ["synthetic_event"]
 
 imp.run_event_based_analysis(
-    events_df=interventions_df,
-    event_name_col="intervention_title",
-    included_event_names=intervention_list,
-    window_size=0,
+    events_df=events_df,
+    event_name_col="event_name",
+    included_event_names=event_list,
+    window_size=timedelta(minutes=10),  # 5-minute sampling: marks about 5 rows per event
     window_location="both",  # is ignored if window_size=0, result: exact event time only
     remove_ids_without_events=True,
     save_results=False,
 )
+# Case-weighted comparison of imperfection in event vs. non-event rows
+print(imp.event_comparison)

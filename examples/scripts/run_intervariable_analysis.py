@@ -1,26 +1,26 @@
 # %%
-import examples.sepsis_prediction.config as settings
+from pathlib import Path
+
 import polars as pl
 
+from imperfekt import datasets
 from imperfekt.analysis.intervariable import intervariable
-from imperfekt.config.global_settings import VITALS
 
 pl.Config.set_tbl_cols(25)
-path = settings.PATHS.get_nemsis_path(settings.VARIABLES.NEMSIS_YEAR_STR)
-data_path = path / "cleaned"
-SAVE_RESULTS_PATH = path / "results" / "imperfekt_analysis" / "intervariable"
+SAVE_RESULTS_PATH = Path(__file__).resolve().parent / "results" / "intervariable"
 RENDERER = None
 SAVE_RESULTS = True
 
-vitals_df = pl.read_parquet(data_path / "vitals.parquet")
+# Synthetic MAR data: 60 cases of unequal length
+vitals_df = datasets.mar_df(n_cases=60, n_steps=(24, 72), seed=0)
+cols = [c for c in vitals_df.columns if c not in ("id", "clock")]
 print(vitals_df.sample(5))
 
 intervariable = intervariable.Intervariable(
     df=vitals_df,
     id_col="id",
     clock_col="clock",
-    clock_no_col="clock_no",
-    cols=VITALS.PARAMS,
+    cols=cols,
     save_path=SAVE_RESULTS_PATH,
     renderer=RENDERER,
 )

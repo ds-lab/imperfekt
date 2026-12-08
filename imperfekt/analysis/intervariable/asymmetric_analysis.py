@@ -73,25 +73,18 @@ def extract_observations_on_conditional(
     if indicated_col not in df.columns:
         raise ValueError(f"Columns '{indicated_col}' not found in DataFrame.")
 
+    # Only the keys of the indicated rows are taken from the mask, so df may hold columns the
+    # mask does not have (and vice versa).
     result_df = (
         mask_df.lazy()
         .filter(pl.col(indicated_col) == 1)
-        .join(
-            df.lazy(),
-            on=[id_col, clock_col],
-            how="inner",
-            suffix="_real",
-        )
+        .select(id_col, clock_col)
+        .join(df.lazy(), on=[id_col, clock_col], how="inner")
         .select(
             pl.col(id_col),
             pl.col(clock_col),
-            *[
-                pl.col(c + "_real")
-                for c in df.columns
-                if c not in {id_col, clock_col, indicated_col}
-            ],
+            *[pl.col(c) for c in df.columns if c not in {id_col, clock_col, indicated_col}],
         )
-        .rename({c + "_real": c for c in df.columns if c not in {id_col, clock_col, indicated_col}})
         .collect()
     )
     if type(result_df) is not pl.DataFrame:

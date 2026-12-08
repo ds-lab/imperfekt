@@ -1,22 +1,22 @@
 # %%
 from datetime import timedelta
+from pathlib import Path
 
-import examples.sepsis_prediction.config as settings
 import polars as pl
 
+from imperfekt import datasets
 from imperfekt.analysis.intravariable import intravariable
-from imperfekt.config.global_settings import VITALS
 
 pl.Config.set_tbl_cols(25)
 pl.Config.set_tbl_rows(24)
-path = settings.PATHS.get_nemsis_path(settings.VARIABLES.NEMSIS_YEAR_STR)
-data_path = path / "cleaned"
-SAVE_RESULTS_PATH = path / "results" / "intravariable"
+SAVE_RESULTS_PATH = Path(__file__).resolve().parent / "results" / "intravariable"
 RENDERER = None
 SAVE_RESULTS = True
-cols = VITALS.PARAMS  # or cols=['heartrate'] for single column analysis
+# Synthetic MAR data: 60 cases of unequal length
+vitals_df = datasets.mar_df(n_cases=60, n_steps=(24, 72), seed=0)
+# or cols=['heartrate'] for single column analysis
+cols = [c for c in vitals_df.columns if c not in ("id", "clock")]
 
-vitals_df = pl.read_parquet(data_path / "vitals.parquet")
 vitals_df = vitals_df.filter(pl.col("clock").is_not_null() & pl.col("id").is_not_null())
 print(vitals_df.sample(5))
 
@@ -78,7 +78,7 @@ max_val = df.select(pl.max("time_length")).item()  # scalar max ([DataFrame.max]
 row_at_max = df.filter(pl.col("time_length") == max_val)
 print(row_at_max)
 # %%
-df.filter(pl.col("time_length") > (60 * 60 * 6)).n_unique(
+df.filter(pl.col("time_length") > (60 * 60)).n_unique(
     "id"
-)  # number of unique patients with gaps > 6 hours -> these ids might contain unreliable data recordings
+)  # number of unique patients with gaps > 1 hour -> these ids might contain unreliable data recordings
 # %%
