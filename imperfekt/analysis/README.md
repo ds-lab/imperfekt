@@ -1,6 +1,6 @@
 # Analysis Module
 
-This module provides statistical analysis tools for characterizing imperfection (missingness and noise) in time-series data.
+This module provides statistical analysis tools for characterizing imperfection (missingness and plausibility) in time-series data.
 
 ## Structure
 
@@ -9,13 +9,14 @@ This module provides statistical analysis tools for characterizing imperfection 
 | `preliminary/` | Descriptive statistics, normality tests, correlation, and autocorrelation |
 | `intravariable/` | Within-column analysis: gap patterns, Markov chains, windowed significance |
 | `intervariable/` | Between-column analysis: MCAR tests, MAR/MNAR detection, symmetric/asymmetric correlation |
-| `irregularity/` | Time-grid irregularity: interval statistics, dominant frequency, burstiness, interval autocorrelation |
+| `irregularity/` | Time-grid irregularity: interval statistics, burstiness (on request), interval autocorrelation, case metrics |
 | `utils/` | Shared utilities: statistics, group comparison, stratification, visualization, HTML reporting |
 
 ## Usage
 
 ```python
-from imperfekt.analysis import Imperfekt
+import polars as pl
+from imperfekt import Imperfekt
 
 df = pl.DataFrame(
     {

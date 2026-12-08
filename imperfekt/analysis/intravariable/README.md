@@ -7,18 +7,18 @@ This module provides a comprehensive suite of analyses for examining **intravari
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Dependencies](#dependencies)
-3. [Class Structure](#class-structure)
-4. [Analysis Methods](#analysis-methods)
+2. [Class Structure](#class-structure)
+3. [Analysis Methods](#analysis-methods)
    - [Column Statistics](#1-column-statistics-column_statistics)
    - [Gap Statistics](#2-gap-statistics-gap_statistics)
-   - [Markov Chain Summary](#3-markov-chain-summary-markov_chain_summary)
-   - [Autocorrelation](#4-autocorrelation-autocorrelation)
-   - [Windowed Significance](#5-windowed-significance-windowed_significance)
-   - [DateTime Statistics](#6-datetime-statistics-date_time_statistics)
-   - [Case-Level Metrics](#7-case-level-metrics-case_metrics)
-5. [Usage Example](#usage-example)
-6. [References](#references)
+   - [Gap Returns](#3-gap-returns-gap_returns)
+   - [Markov Chain Summary](#4-markov-chain-summary-markov_chain_summary)
+   - [Autocorrelation](#5-autocorrelation-autocorrelation)
+   - [Windowed Significance](#6-windowed-significance-windowed_significance)
+   - [DateTime Statistics](#7-datetime-statistics-date_time_statistics)
+   - [Case-Level Metrics](#8-case-level-metrics-case_metrics)
+4. [Usage Example](#usage-example)
+5. [References](#references)
 
 ---
 
@@ -49,11 +49,17 @@ Intravariable
 │   ├── alpha: float                  # Significance level (optional, default: 0.05)
 │   ├── save_path: Path               # Output directory (optional)
 │   ├── plot_library: str             # "matplotlib" or "plotly" (optional, default: "matplotlib")
-│   └── renderer: str                 # Plotly renderer (optional, default: "notebook_connected")
+│   ├── renderer: str                 # Plotly renderer (optional, default: "notebook_connected")
+│   ├── plausibility_method: str      # "iqr" (default), "mad" or None; only used if mask_df is None
+│   ├── plausibility_threshold: float # IQR multiplier / MAD Z-score cutoff (default: 1.5)
+│   ├── plausibility_scope: str       # "global" (default) or "per_id" bounds
+│   ├── plausibility_missing_as: str  # Treatment of originally missing values (default: "ignore")
+│   └── plausibility_reference_ranges: dict  # Hard domain bounds per column (optional)
 │
 ├── Methods
 │   ├── column_statistics()           # Plots of the per-case imperfection percentage
-│   ├── gap_statistics()              # Gap lengths and return values
+│   ├── gap_statistics()              # Gap lengths
+│   ├── gap_returns(gap_and_return_bins=None)  # Values after gaps (Kruskal-Wallis)
 │   ├── markov_chain_summary()        # Transition probabilities
 │   ├── autocorrelation()             # Temporal autocorrelation of imperfection
 │   ├── windowed_significance()       # Values near imperfect instances
@@ -67,6 +73,7 @@ Intravariable
     ├── gs_gaps_df: dict[str, pl.DataFrame]
     ├── gr_gap_returns: pl.DataFrame
     ├── gr_gap_kruskal: dict
+    ├── gr_gap_and_return_bins: list                       # bin edges used by gap_returns() (set when it runs)
     ├── mc_markov_summary: dict
     ├── ac_autocorrelation: dict
     ├── ws_observations_around_indicated: dict
@@ -93,9 +100,9 @@ Plots the prevalence of imperfection for each variable at the case (ID) level: t
 
 ### 2. Gap Statistics (`gap_statistics`)
 
-Analyzes the temporal structure of gaps (consecutive imperfect values) and the values observed after gaps.
+Analyzes the temporal structure of gaps (consecutive imperfect values). The values observed after gaps are analyzed by `gap_returns()` (next section).
 
-**Library**: [Polars](https://docs.pola.rs/), [SciPy](https://docs.scipy.org/) [[1]](#references)
+**Library**: [Polars](https://docs.pola.rs/)
 
 #### Gap Length Analysis
 
@@ -107,31 +114,19 @@ $$
 
 Where $t$ represents timestamps of observed (non-imperfect) values.
 
-#### Gap Burstiness
+The per-case dominant gap, adherence and entropy are in `case_metrics()`. The burstiness coefficient belongs to the irregularity aspect.
 
-Quantifies whether gaps arrive in clusters or are evenly spaced, using the B coefficient [[4]](#references):
+#### Visualization
 
-$$
-B = \frac{\sigma - \mu}{\sigma + \mu}
-$$
+- **Violin Plot**: Gap length distributions per variable
 
-Where $\mu$ and $\sigma$ are the mean and standard deviation of all gap lengths for the variable. Range: $[-1, 1]$.
+---
 
-| Value | Interpretation |
-|-------|----------------|
-| $B = -1$ | Perfectly regular gaps (all equal length) |
-| $B = 0$ | Poisson-like (random arrival) |
-| $B > 0$ | Bursty gaps (clusters separated by long silences) |
+### 3. Gap Returns (`gap_returns`)
 
-Requires at least 3 gaps; returns `null` otherwise.
+`gap_returns(gap_and_return_bins=None, save_results=True)` investigates whether values **after gaps** differ systematically from values after shorter gaps — a potential indicator of **Missing Not At Random (MNAR)** patterns.
 
-The per-case dominant gap, adherence and entropy are in `case_metrics()`.
-
-#### Gap Return Analysis (MNAR Investigation)
-
-Investigates whether values **after gaps** differ systematically from values after shorter gaps — a potential indicator of **Missing Not At Random (MNAR)** patterns.
-
-1. **Binning**: Gap lengths are divided into quantile-based bins (default: 8 bins at 0.125 quantile intervals)
+1. **Binning**: Gap lengths are divided into quantile-based bins (default: 8 bins at 0.125 quantile intervals; pass `gap_and_return_bins`, e.g. `[0.25, 0.5, 0.75]`, to change them; the bin edges used are stored in `results.gr_gap_and_return_bins`)
 2. **Kruskal-Wallis Test**: Non-parametric test comparing return values across gap-length bins
 
 > **Exploratory**: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
@@ -156,7 +151,8 @@ $$
 
 ##### Post-hoc Testing
 
-If the Kruskal-Wallis test is significant ($p < \alpha$), pairwise comparisons are performed using the **Dwass-Steel-Critchlow-Fligner (DSCF)** test [[2]](#references).
+If the Kruskal-Wallis test is significant ($p < 0.05$), pairwise comparisons are performed using the **Dwass-Steel-Critchlow-Fligner (DSCF)** test [[2]](#references).
+
 #### Interpretation
 
 - **$H_0$**: Return values are identically distributed across all gap-length bins
@@ -165,13 +161,12 @@ If the Kruskal-Wallis test is significant ($p < \alpha$), pairwise comparisons a
 
 #### Visualization
 
-- **Violin Plot**: Gap length distributions per variable
 - **Boxplot**: Return values by gap-length bin
 - **Heatmaps**: Post-hoc p-values and effect sizes
 
 ---
 
-### 3. Markov Chain Summary (`markov_chain_summary`)
+### 4. Markov Chain Summary (`markov_chain_summary`)
 
 Models imperfection as a **two-state Markov chain** to quantify transition dynamics between observed and imperfect states.
 
@@ -223,7 +218,7 @@ $$
 
 ---
 
-### 4. Autocorrelation (`autocorrelation`)
+### 5. Autocorrelation (`autocorrelation`)
 
 Measures the temporal correlation of imperfection with its own lagged values.
 
@@ -234,17 +229,21 @@ Measures the temporal correlation of imperfection with its own lagged values.
 #### Autocorrelation Estimator
 
 $$
-\hat{R}(k) = \frac{1}{n \cdot \hat{\sigma}^2} \sum_{t=1}^{n-k}(m_t - \bar{m})(m_{t+k} - \bar{m})
+d_t = m_t - \bar{m}_c, \qquad
+\hat{R}(k) = \frac{\gamma_k}{\gamma_0}, \quad
+\gamma_k = \frac{1}{n_k}\sum_{(t,\,t-k)} d_t\, d_{t-k}, \quad
+\gamma_0 = \frac{1}{N}\sum_t d_t^2
 $$
 
 Where:
 - $m_t \in \{0, 1\}$ is the imperfection indicator at time $t$
-- $\bar{m}$ is the mean imperfection rate
-- $\hat{\sigma}^2$ is the sample variance of the indicator
+- $\bar{m}_c$ is the mean imperfection rate of the case $c$ the row belongs to (centring **within case**, so cases that are imperfect more often overall do not appear as autocorrelation)
+- $\gamma_k$ is averaged over the $n_k$ within-case pairs $(t, t-k)$ where both values exist; $N$ is the number of values
+- If the indicator is constant, or constant within every case, the result is `NaN` for all lags
 
 #### Panel Data Adaptation
 
-- Lags are computed **within each ID** (via `pl.shift().over(id_col)`)
+- Centring and lags are computed **within each ID** (via `pl.shift().over(id_col)`)
 - Invalid (cross-ID) lag pairs are excluded
 
 #### Interpretation
@@ -261,7 +260,7 @@ Where:
 
 ---
 
-### 5. Windowed Significance (`windowed_significance`)
+### 6. Windowed Significance (`windowed_significance`)
 
 Extracts observed values within a temporal window around imperfect instances to investigate **local context effects**.
 
@@ -273,7 +272,7 @@ For each imperfect instance at time $t^*$:
 
 1. Define a window: $[t^* - \Delta t, t^* + \Delta t]$ (default $\Delta t = 5$ minutes)
 2. Collect all **observed** values of the same variable within this window
-3. Compare the distribution of "near-imperfect" values to the overall distribution with a case-weighted, cluster-robust rank test (`p_val_cluster`, case-weighted rank-biserial `effect_size` with CI)
+3. Compare the distribution of "near-imperfect" values to the remaining values (all other rows of the variable) with a case-weighted, cluster-robust rank test (`p_val_cluster`, case-weighted rank-biserial `effect_size` with CI)
 
 #### Window Location Options
 
@@ -294,7 +293,7 @@ Helps identify **MNAR patterns**: if values near imperfect instances differ syst
 
 ---
 
-### 6. DateTime Statistics (`date_time_statistics`)
+### 7. DateTime Statistics (`date_time_statistics`)
 
 Analyzes imperfection patterns by calendar/clock time to detect **provider-level or system-level** patterns.
 
@@ -319,7 +318,7 @@ Analyzes imperfection patterns by calendar/clock time to detect **provider-level
 
 ---
 
-### 7. Case-Level Metrics (`case_metrics`)
+### 8. Case-Level Metrics (`case_metrics`)
 
 Computes the canonical case-level intravariable metrics — one row per (case × variable) —
 stored in `results.cm_case_metrics`.
@@ -375,7 +374,7 @@ applying external thresholds and the `Q_*` labels are described in
 
 #### Output
 
-`results.cm_case_metrics` — one row per (case × variable) with the four metrics.
+`results.cm_case_metrics` — one row per (case × variable) with the four quality metrics and the two level metrics (plus `gap_cv` and `gap_qcod` with `extended=True`).
 
 ---
 
@@ -385,7 +384,7 @@ applying external thresholds and the `Q_*` labels are described in
 import polars as pl
 from pathlib import Path
 from datetime import timedelta
-from imperfekt.analysis.intravariable import Intravariable
+from imperfekt import Intravariable
 
 # Load your data
 df = pl.DataFrame(
@@ -426,6 +425,8 @@ analysis.run(
     adherence_tolerance=0.5,  # tolerance around the dominant gap for adherence rate
     window_size=timedelta(minutes=5),
     window_location="both",
+    gap_and_return_bins=None,  # quantile bins for gap_returns(); None = 0.125 steps (needs more gaps than this toy frame has; run() reports the error and continues)
+    autocorrelation_lags=20,
 )
 
 # Generate HTML report
@@ -447,7 +448,4 @@ analysis.generate_html_report(
    - Implementation: [scikit-posthocs](https://scikit-posthocs.readthedocs.io/)
 
 3. **Wikipedia contributors.** Autocorrelation. *Wikipedia, The Free Encyclopedia*. https://en.wikipedia.org/wiki/Autocorrelation
-   - Used for: Sample autocorrelation coefficient estimator formula.
-
-4. **Goh, K.-I., & Barabási, A.-L.** (2008). Burstiness and memory in complex systems. *EPL (Europhysics Letters)*, 81(4), 48002. https://doi.org/10.48550/arXiv.physics/0610233
-   - Used for: Burstiness coefficient $B = (\sigma - \mu) / (\sigma + \mu)$ applied to gap length distributions.
+   - Used for: Sample autocorrelation coefficient estimator formula (here centred within case).

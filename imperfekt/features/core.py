@@ -240,9 +240,9 @@ class FeatureGenerator:
 
         Windowed acceleration features:
             - ``interval_acceleration``: Δ(interval) = interval_i − interval_{i-1}.
-            - ``rolling_mean_acceleration_{n}``: smoothed trend — are gaps steadily growing or shrinking?
-            - ``rolling_abs_acceleration_{n}``: rolling mean of |acceleration| — magnitude of rhythm change.
-            - ``rolling_std_acceleration_{n}``: rolling std of acceleration — volatility of rhythm change.
+            - ``rolling_mean_acceleration``: smoothed trend — are gaps steadily growing or shrinking?
+            - ``rolling_abs_acceleration``: rolling mean of |acceleration| — magnitude of rhythm change.
+            - ``rolling_std_acceleration``: rolling std of acceleration — volatility of rhythm change.
 
         Parameters:
             acceleration_window_size: Rolling window size for acceleration statistics. Default 5.

@@ -134,7 +134,7 @@ imperfekt/
 └── config/              # Default settings
 ```
 
-Module-level documentation:  [analysis/intravariable/README.md](imperfekt/analysis/intravariable/README.md),  [analysis/intervariable/README.md](imperfekt/analysis/intervariable/README.md), [analysis/irregularity/README.md](imperfekt/analysis/irregularity/README.md), [features/README.md](imperfekt/features/README.md).
+Module-level documentation: [analysis/README.md](imperfekt/analysis/README.md), [analysis/preliminary/README.md](imperfekt/analysis/preliminary/README.md), [analysis/intravariable/README.md](imperfekt/analysis/intravariable/README.md),  [analysis/intervariable/README.md](imperfekt/analysis/intervariable/README.md), [analysis/irregularity/README.md](imperfekt/analysis/irregularity/README.md), [features/README.md](imperfekt/features/README.md).
 
 ## Data Format
 
@@ -143,7 +143,7 @@ The library expects time-series data with the following structure:
 | Column | Description |
 |--------|-------------|
 | `id` | Unique identifier for each time-series (e.g., patient, sensor) |
-| `clock` | Timestamp for each observation (optional) |
+| `clock` | Timestamp for each observation |
 | `var1`, `var2`, ... | Variables to analyze |
 
 ### Gridded data
@@ -180,6 +180,10 @@ was collected, so check that first. If you are unsure, two numbers from a defaul
 it in most cases:
 
 ```python
+import polars as pl
+import imperfekt
+from imperfekt import Imperfekt
+
 analyzer = Imperfekt(df, id_col="id", clock_col="clock", renderer=None)
 
 # 1. Are there all-null rows at all? (Always computed on every row.)
@@ -203,7 +207,7 @@ the bundled `datasets.block_df()` (5-minute schedule, 18 % all-null rows) the me
 dominant interval of 300 s with an adherence of 0.97; on irregular ~5-minute measurements upsampled to
 1 minute (80 % all-null rows) the dominant interval is several grid steps with a low adherence. Occasions are defined on the
 raw values, so in plausibility mode a row of measured but implausible values still counts.
-A case without any occasion therefore appears in the intravariable results only.
+A case without any occasion therefore has null intervariable and irregularity case metrics (it still has a row in every aspect's case table).
 
 **Bias of `"occasions"` in the co-imperfection.** Keeping only rows with at least one observed
 value is a selection on the masks themselves: it removes exactly the rows where all variables

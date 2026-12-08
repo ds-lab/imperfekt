@@ -19,7 +19,7 @@ def compute_burstiness_coefficient(
         B =  0  Poisson process (random)
         B >  0  bursty (clusters of events separated by long gaps)
 
-    Cases with fewer than 3 intervals receive NaN for std and burstiness_coeff.
+    Cases with fewer than 3 intervals receive a null burstiness_coeff (std_interval is computed from 2 intervals on).
 
     Parameters:
         delta_t_df (pl.DataFrame): DataFrame with [id_col, ..., "interval_seconds"],

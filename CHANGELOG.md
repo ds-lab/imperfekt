@@ -47,6 +47,9 @@ case table.
 - Pooled tests that treat rows of the same case as independent are documented as exploratory:
   Kruskal-Wallis in `gap_returns`, χ² in `symmetric_correlation`, Little's MCAR, the MAR/MNAR
   test and the lagged asymmetric (rank-biserial) cross-correlation.
+- All READMEs checked against the 1.0 API: examples import from the top-level package
+  (`from imperfekt import ...`), formulas match the within-case estimators, and result fields,
+  parameters and column names are up to date.
 
 ### Fixed
 

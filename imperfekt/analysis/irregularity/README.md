@@ -45,6 +45,8 @@ Irregularity
 │   ├── df: pl.DataFrame              # Input data
 │   ├── id_col: str                   # Case identifier column (default: "id")
 │   ├── clock_col: str                # Time/clock column — Datetime or numeric seconds (default: "clock")
+│   ├── clock_no_col: str             # Integer time-ordering column, generated if missing (default: "clock_no")
+│   ├── cols: list | None             # Value columns that define an observation (default: all except id/clock/clock_no)
 │   ├── save_path: Path               # Output directory (optional)
 │   ├── plot_library: str             # "matplotlib" or "plotly" (default: "matplotlib")
 │   └── renderer: str                 # Plotly renderer (default: "notebook_connected")
@@ -92,7 +94,7 @@ $$
 B = \frac{\sigma - \mu}{\sigma + \mu}
 $$
 
-Where $\mu$ and $\sigma$ are the mean and standard deviation of inter-observation intervals for an case (Goh & Barabasi, 2008) [[2]](#references).
+Where $\mu$ and $\sigma$ are the mean and standard deviation of inter-observation intervals for a case (Goh & Barabasi, 2008) [[2]](#references).
 
 | Value | Interpretation |
 |-------|----------------|
@@ -101,7 +103,7 @@ Where $\mu$ and $\sigma$ are the mean and standard deviation of inter-observatio
 | $B > 0$ | Bursty (clusters of activity separated by long gaps) |
 | $B = 1$ | Maximally bursty (single burst, otherwise silent) |
 
-Entities with fewer than 3 intervals receive NaN for `std_interval` and `burstiness_coeff`.
+Entities with fewer than 3 intervals receive a null `burstiness_coeff` (`std_interval` is still computed from 2 intervals on).
 
 `results.bu_global_burstiness` has one row, `n_cases`, `median` and `mean` of the case coefficients over the cases with at least 3 intervals, so every case weighs the same.
 
@@ -196,6 +198,8 @@ described in [Strata](../README.md#strata).
 | `interval_qcod` | Per-case quartile coefficient of dispersion |
 | `interval_adh_rate` | Per-case adherence to own dominant rhythm |
 | `interval_entropy` | Per-case normalized Shannon entropy of intervals |
+| `interval_median_seconds` | Per-case median interval in seconds (level metric) |
+| `interval_dominant_seconds` | Per-case dominant interval in seconds (level metric) |
 
 ---
 
@@ -204,7 +208,7 @@ described in [Strata](../README.md#strata).
 ```python
 import polars as pl
 from pathlib import Path
-from imperfekt.analysis.irregularity import Irregularity
+from imperfekt import Irregularity
 
 df = pl.DataFrame(
     {
@@ -238,12 +242,14 @@ print(analysis.results.ia_autocorrelation)  # Global interval autocorrelation
 analysis.case_metrics().interval_statistics().burstiness()  # burstiness only on request
 
 # Strata: fit on a training cohort, apply the thresholds to a held-out one
+# (imperfekt.case_metrics needs a Datetime clock; Irregularity itself also accepts numeric seconds)
 import imperfekt
+from imperfekt import datasets
 
-cm_train = imperfekt.case_metrics(train_df, id_col="patient", clock_col="time")
-cm_test = imperfekt.case_metrics(test_df, id_col="patient", clock_col="time")
-_, thresholds = imperfekt.stratify(cm_train, "irregularity", id_col="patient")
-test_labels, _ = imperfekt.stratify(cm_test, "irregularity", thresholds=thresholds, id_col="patient")
+train_df, test_df = datasets.mcar_df(n_cases=50), datasets.mcar_df(n_cases=50, seed=1)
+cm_train, cm_test = imperfekt.case_metrics(train_df), imperfekt.case_metrics(test_df)
+_, thresholds = imperfekt.stratify(cm_train, "irregularity")
+test_labels, _ = imperfekt.stratify(cm_test, "irregularity", thresholds=thresholds)
 ```
 
 ---

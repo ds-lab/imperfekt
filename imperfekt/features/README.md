@@ -19,7 +19,7 @@ This module generates features from imperfection (missingness/noise) patterns fo
 The main class that coordinates feature generation from imperfection masks.
 
 ```python
-from imperfekt.features import FeatureGenerator
+from imperfekt import FeatureGenerator
 
 fg = FeatureGenerator(
     df,
@@ -35,9 +35,11 @@ df_features = fg.generate_all_features()
 
 ### Mask Generation
 
-For `imperfection="missingness"`, creates binary masks:
+For `imperfection="missingness"` (default), creates binary masks:
 
 $$mask_{i,t} = \begin{cases} 1 & \text{if } x_{i,t} \text{ is null} \\ 0 & \text{otherwise} \end{cases}$$
+
+For `imperfection="plausibility"`, the mask is 1 for values flagged as implausible (outside IQR/MAD bounds or explicit reference ranges). It is configured by the constructor parameters `plausibility_method` (`"iqr"`, `"mad"` or `None`), `plausibility_threshold`, `plausibility_scope` (`"global"` or `"per_id"`), `plausibility_missing_as` and `plausibility_reference_ranges`, which behave as in `Imperfekt`.
 
 ---
 
@@ -120,6 +122,8 @@ fg.add_window_features(rolling_window_sizes=[2], ewma_alphas=[0.3])  # all varia
 fg.add_window_features(rolling_window_sizes=[2], ewma_alphas=[0.3], cols=["sbp"])  # subset only
 ```
 
+Called standalone, `add_window_features` defaults to `rolling_window_sizes=[5]` and `ewma_alphas=[0.3]`; the `[2]` and `[0.3, 0.5]` defaults below apply to `generate_all_features`.
+
 #### Rolling Statistics
 
 Sliding window aggregations over the past `w` observations:
@@ -150,7 +154,7 @@ where $\alpha \in (0, 1)$ is the smoothing factor.
 ### 5. Irregularity Features
 
 ```python
-fg.add_irregularity_features()  # default window_size=5
+fg.add_irregularity_features()  # default acceleration_window_size=5
 fg.add_irregularity_features(acceleration_window_size=10)
 ```
 
@@ -179,9 +183,9 @@ Positive values mean gaps are growing (spacing out); negative values mean gaps a
 | Output Column | Description |
 |---------------|-------------|
 | `interval_acceleration` | Raw Δ(interval); null for the first two observations per entity |
-| `rolling_mean_acceleration_{n}` | Smoothed trend of acceleration over window `n` |
-| `rolling_abs_acceleration_{n}` | Rolling mean of \|acceleration\| — magnitude of rhythm change |
-| `rolling_std_acceleration_{n}` | Rolling std of acceleration — volatility of rhythm change |
+| `rolling_mean_acceleration` | Smoothed trend of acceleration over the window (`acceleration_window_size`) |
+| `rolling_abs_acceleration` | Rolling mean of \|acceleration\| — magnitude of rhythm change |
+| `rolling_std_acceleration` | Rolling std of acceleration — volatility of rhythm change |
 
 ---
 
@@ -220,23 +224,23 @@ Aggregate imperfection statistics across all variables at each timestamp:
 
 | Output Column | Description |
 |---------------|-------------|
-| `row_imperfection_pct` | Fraction of variables missing in this row |
+| `percentage_imperfect` | Fraction (0 to 1) of variables imperfect in this row |
 
 ---
 
 ## Quick Reference
 
-All `cols` parameters accept a list of column names from `variable_cols`. When omitted, the full `variable_cols` list is used.
+All `cols` parameters accept a list of column names from `variable_cols`. When omitted, the full `variable_cols` list is used. `cols` is the last parameter of each method, so pass it by keyword.
 
 | Method | `cols` param | Features Added |
 |--------|:------------:|----------------|
 | `add_binary_masks(cols)` | ✓ | `{var}_mask` |
 | `add_circular_features()` | — | `hour_sin`, `hour_cos` |
-| `add_temporal_features(cols, lag, …)` | ✓ | `{var}_mask_lag_*`, `{var}_mask_consecutive`, `{var}_time_since_*` |
-| `add_window_features(cols, rolling_window_sizes, ewma_alphas, …)` | ✓ | `{var}_mask_rolling_*`, `{var}_mask_ewma_*` |
+| `add_temporal_features(lag, …, cols)` | ✓ | `{var}_mask_lag_*`, `{var}_mask_consecutive`, `{var}_time_since_*` |
+| `add_window_features(rolling_window_sizes, ewma_alphas, …, cols)` | ✓ | `{var}_mask_rolling_*`, `{var}_mask_ewma_*` |
 | `add_interaction_features(cols)` | ✓ | `inter_*` pairwise features |
-| `add_row_imperfection_pct(cols)` | ✓ | `row_imperfection_pct` |
-| `add_irregularity_features(acceleration_window_size)` | — | `interval_seconds`, `interval_z_score`, `interval_cv_local`, `interval_acceleration`, `rolling_*_acceleration_*` |
+| `add_row_imperfection_pct(cols)` | ✓ | `percentage_imperfect` |
+| `add_irregularity_features(acceleration_window_size)` | — | `interval_seconds`, `interval_z_score`, `interval_cv_local`, `interval_acceleration`, `rolling_{mean,abs,std}_acceleration` |
 | `generate_all_features(…)` | ✓ (per step) | All of the above |
 
 ### `generate_all_features` parameters
@@ -263,7 +267,7 @@ Parameters are prefixed by feature set so the call site is self-documenting.
 ## Example
 
 ```python
-from imperfekt.features import FeatureGenerator
+from imperfekt import FeatureGenerator
 import polars as pl
 
 df = pl.DataFrame(

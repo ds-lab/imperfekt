@@ -198,7 +198,7 @@ Computes the **Spearman rank correlation coefficient** [[3]](#references) ($\rho
 
 #### Visualization
 
-**Correlation Heatmap**: A color-coded matrix where each cell represents the correlation coefficient between two variables. The color scale ranges from -1 (negative correlation, blue) to +1 (positive correlation, red). Generated via Plotly.
+**Correlation Heatmap**: A color-coded matrix where each cell represents the correlation coefficient between two variables. The color scale ranges from -1 (negative correlation, blue) to +1 (positive correlation, red). Generated via Matplotlib (default) or Plotly.
 
 ---
 
@@ -212,23 +212,26 @@ Measures the correlation of a variable with its own lagged values over time, use
 
 #### Autocorrelation Estimator
 
-The implementation follows the sample autocorrelation estimator from Wikipedia [[4]](#references):
+The implementation adapts the sample autocorrelation estimator from Wikipedia [[4]](#references) to panel data. Each value is centred on its own case's mean, $d_t = x_t - \bar{x}_{\text{case}}$ (mean over the case's non-null values):
 
 $$
-\hat{R}(k) = \frac{1}{n \cdot \hat{\sigma}^2} \sum_{t=1}^{n-k}(x_t - \bar{x})(x_{t+k} - \bar{x})
+\hat{\gamma}_k = \frac{1}{n_k}\sum_{(t,\,t-k)} d_t\, d_{t-k}, \qquad
+\hat{\gamma}_0 = \frac{1}{N}\sum_t d_t^2, \qquad
+\hat{\rho}(k) = \frac{\hat{\gamma}_k}{\hat{\gamma}_0}
 $$
 
 Where:
 - $k$ is the lag
-- $\bar{x}$ is the sample mean
-- $\hat{\sigma}^2$ is the sample variance
+- the sum runs over within-case pairs in which both values exist, and $n_k$ is the number of such pairs
+- $N$ is the number of non-null values
 
 #### Panel Data Adaptation
 
 For grouped/longitudinal data, the implementation:
-- Computes lags **within each group** (via `pl.shift().over(id_col)`)
-- Excludes invalid (null) lag pairs from the summation
-- Normalizes by the number of valid pairs at each lag
+- Computes lags **within each case** (via `pl.shift().over(id_col)`), so pairs never cross cases
+- Centres within each case, so differences between case means do not appear as autocorrelation
+- Excludes invalid (null) lag pairs from the summation and normalizes by the number of valid pairs at each lag
+- Returns NaN for all lags if the column is constant (total variance 0) or every case is constant on its own
 
 #### Interpretation
 
@@ -285,7 +288,7 @@ observation, with `slope_time_unit` ignored.
 |-----------|---------|-------------|
 | `min_obs_spread` | 2 | Minimum observations for `value_iqr` |
 | `min_obs_slope` | 2 | Minimum observations for `value_slope` |
-| `slope_time_unit` | `"hour"` | Unit of `value_slope`: `"second"`, `"minute"`, `"hour"` or `"day"` |
+| `slope_time_unit` | `"hour"` | Unit of `value_slope`: `"second"`, `"minute"`, `"half-hour"`, `"hour"` or `"day"` |
 | `save_results` | `True` | Write `case_metrics/case_metrics.csv` and `case_summary.csv` (`imperfekt.summarize` of the table) to `save_path` |
 
 
@@ -312,7 +315,7 @@ shrinking the sample.
 ```python
 import polars as pl
 from pathlib import Path
-from imperfekt.analysis.preliminary import Preliminary
+from imperfekt import Preliminary
 
 # Load your data
 df = pl.DataFrame(

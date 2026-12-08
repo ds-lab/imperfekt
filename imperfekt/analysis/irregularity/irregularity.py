@@ -182,7 +182,7 @@ class Irregularity(Aspect):
         so it carries no information beyond the interval CV in case_metrics().
         Range [-1, 1]: B = -1 perfectly regular, B = 0 Poisson, B > 0 bursty.
 
-        Entities with fewer than 3 intervals receive NaN for burstiness_coeff.
+        Entities with fewer than 3 intervals receive a null burstiness_coeff.
 
         Results stored in:
             self.results.bu_case_burstiness    — one row per case

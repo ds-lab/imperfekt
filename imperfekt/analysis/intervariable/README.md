@@ -7,9 +7,8 @@ This module provides a comprehensive suite of analyses for examining **intervari
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Dependencies](#dependencies)
-3. [Class Structure](#class-structure)
-4. [Analysis Methods](#analysis-methods)
+2. [Class Structure](#class-structure)
+3. [Analysis Methods](#analysis-methods)
    - [Row Statistics](#1-row-statistics-row_statistics)
    - [MCAR Test](#2-mcar-test-mcar_test)
    - [MAR/MNAR Test](#3-marmnar-test-mar_mnar_test)
@@ -17,9 +16,9 @@ This module provides a comprehensive suite of analyses for examining **intervari
    - [Symmetric Lagged Cross-Correlation](#5-symmetric-lagged-cross-correlation-symmetric_lagged_cross_correlation)
    - [Asymmetric Correlation](#6-asymmetric-correlation-asymmetric_correlation)
    - [Case-Level Metrics](#7-case-level-metrics-case_metrics)
-5. [Missingness Mechanism Classification](#missingness-mechanism-classification)
-6. [Usage Example](#usage-example)
-7. [References](#references)
+4. [Missingness Mechanism Classification](#missingness-mechanism-classification)
+5. [Usage Example](#usage-example)
+6. [References](#references)
 
 ---
 
@@ -53,25 +52,35 @@ Intervariable
 │   ├── alpha: float                  # Significance level (default: 0.05)
 │   ├── save_path: Path               # Output directory
 │   ├── plot_library: str             # "matplotlib" or "plotly"
-│   └── renderer: str                 # Plotly renderer
+│   ├── renderer: str                 # Plotly renderer
+│   ├── plausibility_method: str      # "iqr" (default), "mad" or None; only used if mask_df is None
+│   ├── plausibility_threshold: float # IQR multiplier / MAD Z-score cutoff (default: 1.5)
+│   ├── plausibility_scope: str       # "global" (default) or "per_id" bounds
+│   ├── plausibility_missing_as: str  # Treatment of originally missing values (default: "ignore")
+│   ├── plausibility_reference_ranges: dict  # Hard domain bounds per column (optional)
+│   └── rows: str                     # "occasions" (default) or "all", see Overview
 │
 ├── Methods
 │   ├── row_statistics()              # Row-wise imperfection analysis
 │   ├── mcar_test()                   # Little's MCAR test
-│   ├── mar_mnar_test()               # Temporal MAR/MNAR test
+│   ├── mar_mnar_test(impute_strategy, standardize)  # Temporal MAR/MNAR test
 │   ├── symmetric_correlation()       # Co-imperfection correlation
-│   ├── symmetric_lagged_cross_correlation()  # Lagged co-imperfection
-│   ├── asymmetric_correlation()      # Missing vs observed values
+│   ├── symmetric_lagged_cross_correlation(max_lag=10)  # Lagged co-imperfection
+│   ├── asymmetric_correlation()      # Missing vs observed values at lag 0 (stats and plots)
+│   ├── asymmetric_lagged_cross_correlation(max_lag=10)  # Lagged rank-biserial curve, missing vs observed
+│   ├── visualize_missingness()       # Missingness heatmaps (not part of run())
 │   ├── case_metrics()                # Case-level metrics, one row per case
 │   ├── run()                         # Execute all analyses
 │   └── generate_html_report()        # Create HTML summary
 │
 └── results: IntervariableResults
-    ├── rs_empty_statistics: pl.DataFrame
-    ├── mcar_results: pl.DataFrame
+    ├── rs_empty_statistics: tuple                       # (count, percentage) of all-null rows
+    ├── rs_empty_case_level_statistics: pl.DataFrame     # all-null rows per case
+    ├── mcar_results: dict                               # {"little_mcar_test": dict, "patterns": pl.DataFrame}
     ├── mar_mnar_results: pl.DataFrame
     ├── sc_symmetric_correlation: pl.DataFrame
     ├── sc_chi2_intervariable_matrix: pl.DataFrame
+    ├── sc_row_set_sensitivity: pl.DataFrame             # phi / chi2 p on occasions vs all rows
     ├── sc_symmetric_crosscorrelation: dict
     ├── ac_asymmetric_statistical_results: dict
     ├── ac_asymmetric_crosscorrelation: dict
@@ -94,7 +103,9 @@ Analyzes row-level imperfection patterns: how many variables are imperfect per o
 | Metric | Description |
 |--------|-------------|
 | `all_null_rows` | Rows where all analyzed variables are imperfect |
-| `all_null_pct` | Percentage of *completely* imperfect rows |
+| `percentage_all_null` | Percentage of *completely* imperfect rows |
+
+Per case (`results.rs_empty_case_level_statistics`): `null_vitals_count`, `total_rows_per_id` and `null_vitals_pct`.
 
 #### Case-Level Analysis
 
@@ -131,7 +142,7 @@ Where:
 - $n_j$ = sample size of pattern $j$
 - $\bar{\mathbf{x}}_j$ = mean of observed variables in pattern $j$
 - $\hat{\boldsymbol{\mu}}$ = estimated global mean (from complete cases)
-- $\hat{\boldsymbol{\Sigma}}_j$ = estimated covariance matrix for observed variables in pattern $j$
+- $\hat{\boldsymbol{\Sigma}}_j$ = sub-matrix of the global covariance matrix (from complete cases) for the observed variables in pattern $j$
 
 Under MCAR, $d^2 \sim \chi^2_{df}$ where $df = \sum_j k_j - p$ ($k_j$ = number of observed variables in pattern $j$, $p$ = total variables).
 
@@ -155,6 +166,11 @@ Where $F_{\chi^2}$ is the cumulative distribution function of the chi-squared di
 > **Caution**: A non-significant result does not prove MCAR — it only means there is insufficient evidence to reject it. The test has limited power with small samples or few patterns.
 
 > **Exploratory**: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
+
+#### Data Requirements
+
+- Rows with a null value that is not flagged in the mask (e.g. originally missing values under a plausibility mask) have neither a value nor a flag; they are dropped with a warning before the test, so $n$ in the effect sizes below is the reduced row count.
+- Non-numeric columns are excluded with a warning, and at least two numeric columns and as many complete rows as columns are required (otherwise a `ValueError` is raised).
 
 #### Effect Size Measures
 
@@ -200,8 +216,13 @@ Where $\ell$ denotes the log-likelihood. Under MAR, the LRT follows a chi-square
 
 #### Output Metrics
 
+`mar_mnar_test(impute_strategy, standardize)`: predictors are imputed (`"zero"`, `"mean"`, `"median"` or `"ffill_within_id"`) and optionally standardized before fitting. Variables without any imperfection are skipped.
+
 | Metric | Description |
 |--------|-------------|
+| `column` | Tested variable |
+| `sample_size`, `missing_count` | Number of rows and of imperfect rows |
+| `loglik_mar`, `loglik_mnar` | Log-likelihood of each model |
 | `lrt_statistic` | Likelihood ratio test statistic |
 | `p_value` | p-value for the LRT |
 | `decision` | "Likely MNAR" if $p < \alpha$, else "No strong evidence against MAR" |
@@ -272,12 +293,20 @@ Where $O_{ij}$ = observed count, $E_{ij}$ = expected count under independence.
 
 ##### Effect Size: Cramér's V
 
-For a 2×2 table, Cramér's V equals $|\phi|$:
+For a 2×2 table, Cramér's V equals $|\phi|$ (without continuity correction):
 
 $$
 V = \sqrt{\frac{\chi^2}{n}}
 $$
 
+`chi2_contingency` applies its default Yates continuity correction to 2×2 tables, so the reported `cramer_v` is slightly smaller than $|\phi|$. A variable that is never (or always) imperfect gives `NaN`.
+
+
+---
+
+#### Sensitivity to the Row Set
+
+With `rows="occasions"` and dropped all-null rows, phi and the chi-squared p-value are also computed on every row and stored in `results.sc_row_set_sensitivity` (one row per variable pair: `phi_occasions`, `phi_all_rows`, `phi_difference`, `p_value_occasions`, `p_value_all_rows`). A warning is shown if phi differs by 0.1 or more for any pair; then the row choice, not the data, drives that result.
 
 ---
 
@@ -297,12 +326,15 @@ Analyzes temporal lead-lag relationships between imperfection patterns of differ
 #### Cross-Correlation Function
 
 $$
-\rho_{XY}(k) = \text{Corr}(M_X(t), M_Y(t+k))
+\rho_{XY}(k) = \frac{\gamma_{XY}(k)}{\sqrt{\gamma_{XX}(0)\,\gamma_{YY}(0)}}, \qquad
+\gamma_{XY}(k) = \frac{1}{n_k}\sum_{(t,\,t-k)} d^X_t\, d^Y_{t-k}
 $$
 
 Where:
-- $M_X(t)$, $M_Y(t)$ are imperfection indicators at time $t$
+- $d^X_t = M_X(t) - \bar{M}_{X,c}$ and $d^Y_t = M_Y(t) - \bar{M}_{Y,c}$ are the imperfection indicators centred by their mean within the case $c$ (so differences between cases do not appear as cross-correlation); $\gamma_{XX}(0)$, $\gamma_{YY}(0)$ are the mean squared centred values
+- the sum runs over the $n_k$ within-case pairs $(t, t-k)$ where both values exist
 - $k$ is the lag (negative = $X$ leads $Y$; positive = $Y$ leads $X$)
+- if either series is constant, overall or within every case, the result is `NaN` for all lags
 
 #### Interpretation
 
@@ -348,10 +380,12 @@ In the implementation the reported effect size and p-value (`p_val_cluster`) are
 Extends the analysis to temporal relationships:
 
 $$
-r_{rb}(k) = \text{RankBiserial}(M_X(t), Y(t+k))
+r_{rb}(k) = \text{RankBiserial}(M_X(t), Y(t-k))
 $$
 
-This answers: "When $X$ is imperfect at time $t$, what were the values of $Y$ at time $t \pm k$?"
+This answers: "When $X$ is imperfect at time $t$, what is the value of $Y$ at time $t - k$?" Negative lags: the imperfection of $X$ precedes the observation of $Y$; positive lags: the observation of $Y$ precedes the imperfection of $X$. The lagged curve is pooled over all rows (not case-weighted).
+
+**Methods.** `asymmetric_correlation()` runs the lag-0 comparison for every ordered variable pair (numeric columns only): correlation at lag 0, descriptive statistics of $Y$ when $X$ is imperfect vs. observed, and the case-weighted cluster-robust test (`effect_size`, `ci_lower`, `ci_upper`, `p_val_cluster`, `significance_cluster`, `n_clusters`) in `results.ac_asymmetric_statistical_results`, plus histogram and boxplot. `asymmetric_lagged_cross_correlation(max_lag=10)` computes the lagged curve above (`results.ac_asymmetric_crosscorrelation`). `visualize_missingness()` draws missingness heatmaps per case and variable; `run()` does not call it.
 
 > **Exploratory**: differences between cases shift all lags alike, so read the shape across lags rather than the absolute value.
 
@@ -412,24 +446,17 @@ The module helps classify imperfection into three categories [[3]](#references):
 ```python
 import polars as pl
 from pathlib import Path
-from imperfekt.analysis.intervariable import Intervariable
+from imperfekt import Intervariable
 
 # Load your data
 df = pl.DataFrame(
     {
-        "patient": ["a", "a", "a", "a", "b", "b", "b"],
-        "time": [
-            "2023-01-01 08:00",
-            "2023-01-01 08:05",
-            "2023-01-01 08:10",
-            "2023-01-01 08:15",
-            "2023-01-02 12:00",
-            "2023-01-02 12:05",
-            "2023-01-02 12:10",
-        ],
-        "heartrate": [60, None, 70, None, 80, 85, None],
-        "blood_pressure": [120, 125, None, None, 130, None, 140],
-        "resprate": [12, 14, None, 16, 18, None, 20],
+        "patient": ["a"] * 6 + ["b"] * 6,
+        "time": [f"2023-01-01 08:{5 * i:02d}" for i in range(6)]
+        + [f"2023-01-02 12:{5 * i:02d}" for i in range(6)],
+        "heartrate": [60, None, 70, None, 66, 68, 80, 85, None, 82, 79, 81],
+        "blood_pressure": [120, 125, None, None, 118, 121, 130, None, 140, 128, 131, 129],
+        "resprate": [12, 14, None, 16, 13, 15, 18, None, 20, 17, 16, 18],
     }
 ).with_columns(pl.col("time").str.strptime(pl.Datetime, format="%Y-%m-%d %H:%M"))
 
@@ -450,15 +477,17 @@ analysis = Intervariable(
 # Run all analyses
 analysis.run(
     save_results=True,
-    lagged_crosscorr_max_lag=10,
+    lagged_crosscorr_max_lag=10,  # symmetric lagged cross-correlation
+    asymmetric_analysis_max_lag=10,  # asymmetric lagged correlation
 )
 
 # Or run individual analyses
 analysis.row_statistics()
-analysis.mcar_test()
+analysis.mcar_test()  # needs at least as many fully observed rows as variables
 analysis.mar_mnar_test()
 analysis.symmetric_correlation()
 analysis.asymmetric_correlation()
+analysis.asymmetric_lagged_cross_correlation(max_lag=10)
 
 # Generate HTML report
 analysis.generate_html_report(

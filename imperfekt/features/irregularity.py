@@ -120,11 +120,11 @@ def add_windowed_acceleration(
     Features added (all computed per entity using a rolling window of ``window_size``):
         - ``interval_acceleration``: raw Δ(interval) = interval_i − interval_{i-1}.
           Null for the first two observations per entity.
-        - ``rolling_mean_acceleration_{window_size}``: smoothed trend of acceleration
+        - ``rolling_mean_acceleration``: smoothed trend of acceleration
           over the window — are gaps steadily growing or shrinking?
-        - ``rolling_abs_acceleration_{window_size}``: rolling mean of |acceleration|
+        - ``rolling_abs_acceleration``: rolling mean of |acceleration|
           — magnitude of rhythm change regardless of direction.
-        - ``rolling_std_acceleration_{window_size}``: rolling std of acceleration —
+        - ``rolling_std_acceleration``: rolling std of acceleration —
           how *volatile* the rhythm change is within the window.
 
     Args:
