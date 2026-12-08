@@ -16,6 +16,12 @@
   `compare_event_imperfection`: case-weighted imperfection share in event vs. non-event rows per
   column, with CI and cluster-robust p-value.
 
+### Changed
+
+- Pooled tests that treat rows of the same case as independent are documented as exploratory:
+  Kruskal-Wallis in `gap_returns`, χ² in `symmetric_correlation`, Little's MCAR, the MAR/MNAR
+  test and the lagged asymmetric (rank-biserial) cross-correlation.
+
 ### Fixed
 
 - `Intravariable.windowed_significance()` no longer overwrites `self.df`, so `gap_returns()` works after it.
