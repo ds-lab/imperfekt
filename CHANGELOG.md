@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-### Breaking
+### Removed
 
-- `html_reporting_helpers.get_apple_style_css` and `get_javascript` are removed; the reports use
-  `get_report_css`, `render_report`, `render_section` and `render_kpi`.
+- Internal helpers `html_reporting_helpers.get_apple_style_css` and `get_javascript` (not part of
+  the public API); the reports use `get_report_css`, `render_report`, `render_section` and
+  `render_kpi`.
 
 ### Added
 

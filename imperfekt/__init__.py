@@ -18,7 +18,7 @@ from imperfekt.analysis.utils.group_comparison import compare_groups, summarize
 from imperfekt.analysis.utils.stratification import stratify
 from imperfekt.features.core import FeatureGenerator
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __all__ = [
     "Imperfekt",
     "Intravariable",
