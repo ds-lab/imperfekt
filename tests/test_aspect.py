@@ -86,12 +86,6 @@ def test_run_returns_self_and_save_results_is_first(index):
     assert obj.run(save_results=False) is obj
 
 
-def test_irregularity_html_report_warns_instead_of_crashing():
-    irr = Irregularity(df=_df(), renderer=None)
-    with pytest.warns(Warning):
-        irr.generate_html_report()
-
-
 def _hand_frame() -> pl.DataFrame:
     clock = [datetime(2024, 1, 1, 0, m) for m in range(3)]
     return pl.DataFrame(

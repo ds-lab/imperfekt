@@ -56,7 +56,8 @@ Irregularity
 │   ├── burstiness()                  # Burstiness coefficient per case (not part of run())
 │   ├── interval_autocorrelation()    # Autocorrelation of the interval sequence
 │   ├── case_metrics()                # Case-level metrics, one row per case
-│   └── run()                         # Execute all analyses
+│   ├── run()                         # Execute all analyses
+│   └── generate_html_report()        # Create HTML summary report
 │
 └── results: IrregularityResults
     ├── bu_case_burstiness: pl.DataFrame
@@ -240,6 +241,9 @@ print(analysis.results.ia_autocorrelation)  # Global interval autocorrelation
 
 # Run individual analyses and chain
 analysis.case_metrics().interval_statistics().burstiness()  # burstiness only on request
+
+# HTML report (written to save_path/irregularity_report.html)
+analysis.generate_html_report()
 
 # Strata: fit on a training cohort, apply the thresholds to a held-out one
 # (imperfekt.case_metrics needs a Datetime clock; Irregularity itself also accepts numeric seconds)

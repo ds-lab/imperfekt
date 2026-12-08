@@ -95,6 +95,11 @@ class Irregularity(Aspect):
         # Cached inter-observation interval DataFrame (computed lazily)
         self._delta_t_df: pl.DataFrame | None = None
 
+    def _report_generator(self):
+        from .html_report_generator import IrregularityHTMLReportGenerator
+
+        return IrregularityHTMLReportGenerator(self)
+
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------

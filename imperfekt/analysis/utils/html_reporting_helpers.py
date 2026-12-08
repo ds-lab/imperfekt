@@ -1,9 +1,15 @@
 import base64
+import html
 import io
+import math
+from datetime import datetime
 
 import matplotlib
 import plotly.graph_objects as go
+import plotly.offline
 import polars as pl
+
+import imperfekt
 
 
 def matplotlib_fig_to_html(fig) -> str:
@@ -13,13 +19,13 @@ def matplotlib_fig_to_html(fig) -> str:
     buf.seek(0)
     img_b64 = base64.b64encode(buf.read()).decode("utf-8")
     buf.close()
-    return f'<img src="data:image/png;base64,{img_b64}" style="max-width: 100%; height: auto;"/>'
+    return f'<img src="data:image/png;base64,{img_b64}" alt=""/>'
 
 
 def fig_to_html(fig) -> str:
     """Converts a plotly or matplotlib figure to HTML."""
     if isinstance(fig, go.Figure):
-        return fig.to_html(full_html=False, include_plotlyjs="cdn", config={"responsive": True})
+        return fig.to_html(full_html=False, include_plotlyjs=False, config={"responsive": True})
     elif isinstance(fig, matplotlib.figure.Figure):
         return matplotlib_fig_to_html(fig)
     return ""
@@ -28,413 +34,255 @@ def fig_to_html(fig) -> str:
 def dataframe_to_html_table(df: pl.DataFrame, title: str = "") -> str:
     """Converts a Polars DataFrame to an HTML table."""
     if df.is_empty():
-        return f"<p>No data available for {title}</p>"
+        return f'<p class="muted">No data available for {title}</p>'
 
-    html = "<table>"
-
-    # Table header
-    html += "<tr>"
-    for col in df.columns:
-        html += f"<th>{col}</th>"
-    html += "</tr>"
-
-    # Table rows
+    out = '<div class="table-wrap"><table><thead><tr>'
+    out += "".join(
+        f'<th class="num">{col}</th>' if dtype.is_numeric() else f"<th>{col}</th>"
+        for col, dtype in df.schema.items()
+    )
+    out += "</tr></thead><tbody>"
     for row in df.iter_rows():
-        html += "<tr>"
+        out += "<tr>"
         for val in row:
-            # Format numbers nicely
-            if isinstance(val, float):
-                formatted_val = f"{val:.4g}" if val is not None else "N/A"
-            else:
-                formatted_val = str(val) if val is not None else "N/A"
-            html += f"<td>{formatted_val}</td>"
-        html += "</tr>"
-
-    html += "</table>"
-    return html
+            numeric = isinstance(val, (int, float)) and not isinstance(val, bool)
+            text = "N/A" if val is None else f"{val:.4g}" if isinstance(val, float) else str(val)
+            out += f'<td class="num">{text}</td>' if numeric else f"<td>{text}</td>"
+        out += "</tr>"
+    return out + "</tbody></table></div>"
 
 
-def get_apple_style_css() -> str:
-    """Returns Apple-inspired CSS styles."""
-    return """
-    * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-    }
+def pandas_to_html_table(pdf, index: bool = True) -> str:
+    """Converts a pandas DataFrame to an HTML table inside a scrollable wrapper."""
+    table = pdf.to_html(index=index, border=0, float_format="%.4g")
+    return f'<div class="table-wrap">{table}</div>'
 
-    body {
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-        line-height: 1.6;
-        color: #1d1d1f;
-        background: #f4f6f9;
-        min-height: 100vh;
-    }
 
-    .container {
-        max-width: 1200px;
-        margin: 0 auto;
-        padding: 20px;
-    }
+def format_p(p) -> str:
+    """Formats a p-value: "< 0.001" below 0.001, else three decimals; None/NaN as "–"."""
+    if p is None or math.isnan(p):
+        return "–"
+    return "< 0.001" if p < 0.001 else f"{p:.3f}"
 
-    .header {
-        background: rgba(255, 255, 255, 0.95);
-        backdrop-filter: blur(20px);
-        border-radius: 20px;
-        padding: 30px;
-        margin-bottom: 30px;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-    }
 
-    .header h1 {
-        font-size: 2.5em;
-        font-weight: 700;
-        margin-bottom: 15px;
-        color: #1A4481;
-    }
+def human_duration(seconds) -> str:
+    """Formats seconds as "40 s", "15.0 min", "2.5 h" or "3.0 d"; None/NaN as "–"."""
+    if seconds is None or math.isnan(seconds):
+        return "–"
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    if seconds < 86400:
+        return f"{seconds / 3600:.1f} h"
+    return f"{seconds / 86400:.1f} d"
 
-    .metadata {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-    }
 
-    .badge {
-        background-color: #1A4481;
-        color: white;
-        padding: 8px 16px;
-        border-radius: 20px;
-        font-size: 0.9em;
-        font-weight: 500;
-    }
+def column_median(df: pl.DataFrame | None, col: str) -> float | None:
+    """Median of a column without nulls/NaN, or None if there is no value."""
+    if df is None or col not in df.columns:
+        return None
+    median = df[col].drop_nulls().drop_nans().median()
+    return None if median is None else float(median)
 
-    .section {
-        background: rgba(255, 255, 255, 0.95);
-        backdrop-filter: blur(20px);
-        border-radius: 20px;
-        margin-bottom: 30px;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        overflow: hidden;
-    }
 
-    .section-header {
-        padding: 25px 30px;
-        border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-        cursor: pointer;
-        transition: all 0.3s ease;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
+def build_meta(analysis) -> list[tuple[str, str]]:
+    """Meta line entries shared by all aspects, read from the analysis instance."""
+    n_cases = analysis.df[analysis.id_col].n_unique()
+    meta = []
+    if hasattr(analysis, "imperfection"):
+        meta.append(("Imperfection", analysis.imperfection))
+    meta += [
+        ("Cases", str(n_cases)),
+        ("Rows", str(analysis.df.height)),
+        ("Variables", ", ".join(map(str, analysis.cols))),
+    ]
+    if hasattr(analysis, "alpha"):
+        meta.append(("α", str(analysis.alpha)))
+    return meta
 
-    .section-header:hover {
-        background: rgba(26, 68, 129, 0.05);
-    }
 
-    .section-title {
-        font-size: 1.4em;
-        font-weight: 600;
-        color: #1d1d1f;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
+def not_computed(method: str) -> str:
+    """Placeholder shown in place of the content of a section whose results are missing."""
+    return f'<p class="muted">Not computed. Run {method}() first.</p>'
 
-    .section-content {
-        padding: 30px;
-        display: none;
-    }
 
-    .section.expanded .section-content {
-        display: block;
-        animation: fadeIn 0.3s ease;
-    }
+def render_plots(items: list[tuple[str, str]]) -> str:
+    """Native <details> blocks, one per (summary, html) pair; the first one is open."""
+    return "".join(
+        f'<details class="plot"{" open" if i == 0 else ""}><summary>{summary}</summary>'
+        f"{body}</details>"
+        for i, (summary, body) in enumerate(items)
+    )
 
-    .chevron {
-        font-size: 1.2em;
-        transition: transform 0.3s ease;
-        color: #1A4481;
-    }
 
-    .section.expanded .chevron {
-        transform: rotate(180deg);
-    }
+def render_kpi(label: str, value: str | None, note: str) -> str:
+    """One KPI tile; a value of None renders as the "not computed" tile."""
+    if value is None:
+        value, note = "–", "not computed"
+    return (
+        f'<div class="kpi"><span class="kpi-label">{label}</span>'
+        f'<span class="kpi-value">{value}</span><span class="kpi-note">{note}</span></div>'
+    )
 
-    .subsection {
-        margin: 25px 0;
-        background: rgba(26, 68, 129, 0.02);
-        border-radius: 12px;
-        border-left: 4px solid #1A4481;
-        overflow: hidden;
-    }
 
-    .subsection-header {
-        padding: 15px 20px;
-        cursor: pointer;
-        transition: background-color 0.3s ease;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
+_LABELS = {
+    "descriptive": "Descriptive",
+    "exploratory": "Exploratory",
+    "case-robust": "Case-robust",
+}
 
-    .subsection-header:hover {
-        background-color: rgba(26, 68, 129, 0.05);
-    }
 
-    .subsection h3 {
-        font-size: 1.2em;
-        font-weight: 600;
-        margin: 0;
-        color: #1A4481;
-    }
+def render_label(label: str) -> str:
+    """The small label badge of a section."""
+    return f'<span class="label label-{label}">{_LABELS[label]}</span>'
 
-    .subsection-chevron {
-        font-size: 1em;
-        transition: transform 0.3s ease;
-        color: #1A4481;
-    }
 
-    .subsection.expanded .subsection-chevron {
-        transform: rotate(180deg);
-    }
+def render_section(
+    section_id: str,
+    title: str,
+    body: str,
+    *,
+    label: str | None = None,
+    description: str | None = None,
+) -> str:
+    """A report section as a card."""
+    badge = render_label(label) if label else ""
+    desc = f'<p class="description">{description}</p>' if description else ""
+    return (
+        f'<section class="section" id="{section_id}"><div class="section-head">'
+        f"<h2>{title}</h2>{badge}</div>{desc}{body}</section>"
+    )
 
-    .subsection-content {
-        padding: 0 20px 20px 20px;
-        display: none;
-    }
 
-    .subsection.expanded .subsection-content {
-        display: block;
-    }
-
-    .grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 15px;
-    }
-
-    .card {
-        background: white;
-        border-radius: 12px;
-        padding: 15px;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    .card:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-    }
-
-    .metric {
-        text-align: center;
-        padding: 10px;
-    }
-
-    .metric-value {
-        font-size: 1.6em;
-        font-weight: 700;
-        color: #1A4481;
-        margin-bottom: 5px;
-    }
-
-    .metric-label {
-        font-size: 0.8em;
-        color: #86868b;
-        font-weight: 500;
-    }
-
-    .table-container {
-        overflow-x: auto;
-        border-radius: 12px;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-    }
-
-    table {
-        width: 100%;
-        border-collapse: collapse;
-        background: white;
-    }
-
-    th {
-        background: #1A4481;
-        color: white;
-        padding: 15px;
-        text-align: left;
-        font-weight: 600;
-    }
-
-    td {
-        padding: 12px 15px;
-        border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-    }
-
-    tr:hover {
-        background: rgba(26, 68, 129, 0.02);
-    }
-
-    .plot-container {
-        text-align: center;
-        margin: 20px 0;
-        padding: 20px;
-        background: white;
-        border-radius: 12px;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-    }
-
-    .plot-container img {
-        max-width: 100%;
-        height: auto;
-        border-radius: 8px;
-    }
-
-    .plot-section {
-        margin: 15px 0;
-        border-radius: 12px;
-        overflow: hidden;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-    }
-
-    .plot-header {
-        background: rgba(26, 68, 129, 0.08);
-        padding: 15px 20px;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-    }
-
-    .plot-header:hover {
-        background: rgba(26, 68, 129, 0.12);
-    }
-
-    .plot-header h4 {
-        margin: 0;
-        color: #1A4481;
-        font-size: 1.1em;
-        font-weight: 600;
-    }
-
-    .plot-chevron {
-        font-size: 1em;
-        transition: transform 0.3s ease;
-        color: #1A4481;
-    }
-
-    .plot-section.expanded .plot-chevron {
-        transform: rotate(180deg);
-    }
-
-    .collapsible-plot {
-        display: none;
-        padding: 20px;
-        background: white;
-        text-align: center;
-    }
-
-    .plot-section.expanded .collapsible-plot {
-        display: block;
-        animation: fadeIn 0.3s ease;
-    }
-    .footer {
-        text-align: center;
-        padding: 30px;
-        color: #86868b;
-        font-size: 0.9em;
-    }
-    .warning {
-        background: linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%);
-        border-radius: 12px;
-        padding: 15px;
-        margin: 15px 0;
-        border-left: 4px solid #ff6b6b;
-    }
-    .info {
-        background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
-        border-radius: 12px;
-        padding: 15px;
-        margin: 15px 0;
-        border-left: 4px solid #20bf6b;
-        font-style: italic; /* Alles innerhalb kursiv */
-    }
-    .info strong {
-        font-style: normal; /* Headlines oder wichtige Begriffe bleiben normal */
-        font-weight: 600;
-    }
-    .info ol {
-        margin-left: 20px;
-        padding-left: 20px;
-        list-style-type: disc;
-    }
-    .info ul {
-        margin-left: 20px;
-        padding-left: 20px;
-        list-style-type: disc;
-    }
-    @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(-10px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
-    @media (max-width: 768px) {
-        .container {
-            padding: 15px;
-        }
-        .header h1 {
-            font-size: 2em;
-        }
-        .metadata {
-            flex-direction: column;
-        }
-        .grid {
-            grid-template-columns: 1fr;
-        }
-    }
+def render_report(
+    *,
+    aspect: str,
+    title: str | None,
+    meta: list[tuple[str, str]],
+    kpis: list[str],
+    sections: list[tuple[str, str, str]],
+    heading: str,
+    intro: str,
+    aspect_links: dict[str, str] | None = None,
+) -> str:
     """
+    The complete HTML page of an aspect report.
 
-
-def get_javascript() -> str:
-    """Returns JavaScript for interactive functionality."""
-    return """
-    document.addEventListener('DOMContentLoaded', function() {
-        // Toggle sections
-        document.querySelectorAll('.section-header').forEach(header => {
-            header.addEventListener('click', () => {
-                header.parentElement.classList.toggle('expanded');
-            });
-        });
-
-        // Toggle subsections
-        document.querySelectorAll('.subsection-header').forEach(header => {
-            header.addEventListener('click', () => {
-                header.parentElement.classList.toggle('expanded');
-            });
-        });
-        // Expand first section by default
-        const firstSection = document.querySelector('.section');
-        if (firstSection) {
-            firstSection.classList.add('expanded');
-        }
-        // Smooth scrolling for internal links
-        document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-            anchor.addEventListener('click', function (e) {
-                e.preventDefault();
-                const target = document.querySelector(this.getAttribute('href'));
-                if (target) {
-                    target.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start'
-                    });
-                }
-            });
-        });
-    });
-    // Toggle plot function
-    function togglePlot(plotHeader) {
-        const plotSection = plotHeader.parentElement;
-        plotSection.classList.toggle('expanded');
-    }
+    Args:
+        aspect: Display name of the aspect, e.g. "Intravariable".
+        title: Optional addition to the page title.
+        meta: (label, value) pairs of the meta line.
+        kpis: The rendered KPI tiles.
+        sections: (section_id, title, html) per section; the title is used in the table of contents.
+        heading: One-line question the report answers.
+        intro: One sentence introducing the report.
+        aspect_links: Display name -> relative href of the reports of all aspects, for the switcher.
     """
+    page_title = f"{aspect} report" + (f" – {title}" if title else "")
+    switcher = ""
+    if aspect_links:
+        links = "".join(
+            '<a href="#" aria-current="page">' + name + "</a>"
+            if name == aspect
+            else f'<a href="{href}">{name}</a>'
+            for name, href in aspect_links.items()
+        )
+        switcher = f'<nav class="aspect-nav" aria-label="Aspects">{links}</nav>'
+    meta_items = [*meta, ("Generated", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))]
+    meta_html = (
+        "".join(
+            f'<span class="meta-item"><span class="muted">{label}</span> {value}</span>'
+            for label, value in meta_items
+        )
+        + f'<span class="meta-item muted">imperfekt {imperfekt.__version__}</span>'
+    )
+    toc = "".join(f'<a href="#{sid}">{stitle}</a>' for sid, stitle, _ in sections)
+    body = (
+        f'<h1>{heading}</h1><p class="intro">{intro}</p>'
+        f'<div class="kpis">{"".join(kpis)}</div>' + "".join(s for _, _, s in sections)
+    )
+    plotly_script = ""
+    if "plotly-graph-div" in body:
+        version = plotly.offline.get_plotlyjs_version()
+        plotly_script = f'<script src="https://cdn.plot.ly/plotly-{version}.min.js"></script>'
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{html.escape(page_title)}</title>
+{plotly_script}
+<style>{get_report_css()}</style>
+</head>
+<body>
+<header class="top">
+<div class="top-row">
+<div class="brand"><span class="wordmark">imperfekt</span><span class="report-name">{page_title}</span></div>
+{switcher}
+</div>
+<div class="meta">{meta_html}</div>
+</header>
+<div class="layout">
+<nav class="toc" aria-label="On this page"><div class="toc-title">On this page</div>{toc}</nav>
+<main class="main">{body}</main>
+</div>
+</body>
+</html>
+"""
+
+
+def get_report_css() -> str:
+    """CSS of the shared report template."""
+    return """
+*{box-sizing:border-box}
+body{margin:0;background:#F6F6F3;color:#17191C;line-height:1.5;font-size:15px;
+font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+a{color:#2457C5}
+.muted{color:#5B616B}
+.top{background:#FFFFFF;border-bottom:1px solid #E3E3DE;padding:14px 24px}
+.top-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+.wordmark{font-weight:700;font-size:1.1rem;margin-right:12px}
+.report-name{color:#5B616B}
+.aspect-nav{display:flex;flex-wrap:wrap;gap:4px}
+.aspect-nav a{padding:4px 12px;border-radius:6px;text-decoration:none;color:#5B616B;border:1px solid transparent}
+.aspect-nav a:hover{color:#2457C5}
+.aspect-nav a[aria-current]{color:#17191C;border-color:#E3E3DE;background:#F6F6F3;font-weight:600}
+.meta{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:8px;font-size:.85rem}
+.layout{display:flex;flex-wrap:wrap;gap:24px;max-width:1280px;margin:0 auto;padding:24px;align-items:flex-start}
+.toc{flex:0 0 200px;position:sticky;top:16px;display:flex;flex-direction:column;gap:2px;font-size:.9rem}
+.toc-title{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:#5B616B;margin-bottom:6px}
+.toc a{text-decoration:none;padding:3px 0}
+.toc a:hover{text-decoration:underline}
+.main{flex:1 1 560px;min-width:0}
+h1{font-size:1.5rem;margin:0 0 6px}
+.intro{margin:0 0 18px;color:#5B616B}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:20px}
+.kpi{display:flex;flex-direction:column;gap:2px;background:#FFFFFF;border:1px solid #E3E3DE;border-radius:10px;padding:14px 16px}
+.kpi-label{font-size:.8rem;color:#5B616B}
+.kpi-value{font-size:1.5rem;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.kpi-note{font-size:.78rem;color:#5B616B}
+.section{background:#FFFFFF;border:1px solid #E3E3DE;border-radius:10px;padding:20px 22px;margin-bottom:16px;scroll-margin-top:16px}
+.section-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.section h2{font-size:1.15rem;margin:0}
+.section h3{font-size:1rem;margin:20px 0 6px}
+.description{margin:6px 0 14px;color:#5B616B}
+.note{margin:10px 0;color:#5B616B;font-size:.9rem}
+.label{font-size:.72rem;font-weight:600;padding:2px 8px;border-radius:999px}
+.label-descriptive{background:#EEF1F6;color:#2B3A55}
+.label-exploratory{background:#FCEFE3;color:#8A3D06}
+.label-case-robust{background:#E6F0EA;color:#1F5A36}
+.table-wrap{overflow-x:auto;margin:10px 0}
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+th{text-align:left;font-weight:600;color:#5B616B;border-bottom:1px solid #E3E3DE;padding:6px 10px;white-space:nowrap}
+td{border-bottom:1px solid #EFEFEA;padding:6px 10px}
+th.num{text-align:right}
+td.num{text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+tbody tr:last-child td{border-bottom:0}
+details.plot{border:1px solid #E3E3DE;border-radius:8px;margin:10px 0}
+details.plot summary{cursor:pointer;padding:8px 12px;font-weight:600;font-size:.9rem}
+details.plot[open] summary{border-bottom:1px solid #E3E3DE}
+details.plot>*:not(summary){margin:12px;max-width:calc(100% - 24px)}
+img{display:block;max-width:min(100%,860px);height:auto;margin:0 auto}
+@media (max-width:800px){.toc{position:static;flex-basis:100%}.layout{padding:14px}}
+"""

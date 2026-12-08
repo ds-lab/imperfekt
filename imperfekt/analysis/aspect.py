@@ -61,8 +61,21 @@ class Aspect:
         """The HTML report generator of this aspect, or None if it has none."""
         return None
 
-    def generate_html_report(self, report_path: str | None = None, title: str | None = None):
-        """Generates an HTML report from the analysis results."""
+    def generate_html_report(
+        self,
+        report_path: str | None = None,
+        title: str | None = None,
+        aspect_links: dict[str, str] | None = None,
+    ):
+        """
+        Generates an HTML report from the analysis results.
+
+        Parameters:
+            report_path (str | None): File name of the report in save_path.
+            title (str | None): Optional addition to the report title.
+            aspect_links (dict[str, str] | None): Display name -> relative href of the reports
+                of all aspects, rendered as the aspect switcher. None: no switcher.
+        """
         generator = self._report_generator()
         if generator is None:
             warnings.warn(f"{type(self).__name__} has no HTML report.", stacklevel=2)
@@ -73,7 +86,7 @@ class Aspect:
         self.save_path.mkdir(parents=True, exist_ok=True)
 
         full_report_path = generator.generate_report(
-            report_path or f"{self.ASPECT}_report.html", title=title
+            report_path or f"{self.ASPECT}_report.html", title=title, aspect_links=aspect_links
         )
         pretty_printing.rich_info(f"✅ Report generated at [green]{full_report_path}[/green]")
 

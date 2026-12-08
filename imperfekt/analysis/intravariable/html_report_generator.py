@@ -1,858 +1,362 @@
-"""
-HTML Report Generator for Intravariable Imperfection Analysis
+"""HTML report generator of the intravariable imperfection analysis."""
 
-This module contains all the HTML generation logic for creating comprehensive reports with collapsible sections and interactive elements.
-"""
-
-from datetime import datetime
 from pathlib import Path
 
 import polars as pl
 
 from imperfekt.analysis.utils.html_reporting_helpers import (
+    build_meta,
+    column_median,
+    dataframe_to_html_table,
     fig_to_html,
-    get_apple_style_css,
-    get_javascript,
+    format_p,
+    human_duration,
+    not_computed,
+    pandas_to_html_table,
+    render_kpi,
+    render_plots,
+    render_report,
+    render_section,
+)
+
+EXPLORATORY_NOTE = (
+    '<p class="note">Exploratory: rows of the same case are treated as independent, so '
+    "p-values are too small with repeated measurements per case.</p>"
 )
 
 
 class IntravariableHTMLReportGenerator:
-    """Generates HTML reports for intravariable imperfection analysis results."""
+    """Generates the HTML report of the intravariable imperfection analysis results."""
 
     def __init__(self, analysis_instance):
         """
-        Initialize the report generator.
-
         Args:
-            analysis_instance: The Intravariable instance containing results
+            analysis_instance: The Intravariable instance containing the results.
         """
         self.analysis = analysis_instance
 
     def generate_report(
-        self, report_path: str = "intravariable_report.html", title: str | None = None
+        self,
+        report_path: str = "intravariable_report.html",
+        title: str | None = None,
+        aspect_links: dict[str, str] | None = None,
     ) -> Path:
         """
-        Generates an HTML report from the analysis results.
+        Writes the HTML report to ``save_path / report_path``.
 
         Args:
-            report_path: The filename for the HTML report
+            report_path: The filename of the report.
+            title: Optional addition to the report title.
+            aspect_links: Display name -> relative href of the reports of all aspects.
 
         Returns:
-            Path to the generated report file
+            Path to the generated report file.
         """
-        # Get full report path
         full_report_path = self.analysis.save_path / report_path
-
-        # Generate HTML content
-        html_content = self._generate_html_content(title=title)
-
-        # Write to file
-        with open(full_report_path, "w", encoding="utf-8") as f:
-            f.write(html_content)
-
+        full_report_path.write_text(
+            self._generate_html_content(title, aspect_links), encoding="utf-8"
+        )
         return full_report_path
 
-    def _generate_html_content(self, title: str | None = None) -> str:
-        """Generates the complete HTML content for the report."""
-        # Get current timestamp
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    def _generate_html_content(
+        self, title: str | None = None, aspect_links: dict[str, str] | None = None
+    ) -> str:
+        sections = [
+            ("column-statistics", "Column statistics", self._column_statistics_section()),
+            ("gap-statistics", "Gap statistics", self._gap_statistics_section()),
+            ("gap-returns", "Gap returns", self._gap_returns_section()),
+            ("markov-chain", "Markov chain", self._markov_section()),
+            ("autocorrelation", "Autocorrelation", self._autocorrelation_section()),
+            (
+                "windowed-significance",
+                "Windowed significance",
+                self._windowed_significance_section(),
+            ),
+            ("date-and-time", "Date and time", self._datetime_section()),
+        ]
+        return render_report(
+            aspect="Intravariable",
+            title=title,
+            meta=build_meta(self.analysis),
+            kpis=self._kpis(),
+            sections=sections,
+            heading="How is each variable imperfect over time?",
+            intro="How much of each variable is imperfect, how long the gaps are and whether "
+            "imperfections cluster, switch or follow the time of day.",
+            aspect_links=aspect_links,
+        )
 
-        # Start building HTML
-        html = f"""
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Intravariable Imperfection Analysis Report</title>
-    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
-    <style>
-        {get_apple_style_css()}
-    </style>
-</head>
-<body>
-    <div class="container">
-        <header class="header">
-            <div class="header-content">
-                <h1>📊 Intravariable Imperfection Analysis Report{f" - {title}" if title else ""}</h1>
-                <div class="metadata">
-                    <span class="badge">Generated: {timestamp}</span>
-                    <span class="badge">Analyzed Imperfection: {self.analysis.imperfection}</span>
-                    <span class="badge">Columns: {len(self.analysis.cols)}</span>
-                    <span class="badge">α = {self.analysis.alpha}</span>
-                    <span class="badge">Total Observations: {self.analysis.df.height}, Unique Encounters: {self.analysis.df.select(pl.col(self.analysis.id_col).n_unique()).item()}</span>
-                </div>
-            </div>
-        </header>
-
-        <main class="main-content">
-            {self._generate_column_statistics_section()}
-            {self._generate_gap_statistics_section()}
-            {self._generate_gap_returns_section()}
-            {self._generate_markov_section()}
-            {self._generate_autocorrelation_section()}
-            {self._generate_windowed_significance_section()}
-            {self._generate_datetime_section()}
-        </main>
-
-        <footer class="footer">
-            <p>Report generated by Imperfekt Analysis Framework</p>
-        </footer>
-    </div>
-
-    <script>
-        {get_javascript()}
-    </script>
-</body>
-</html>
-"""
-        return html
-
-    def _generate_column_statistics_section(self) -> str:
-        """Generates the column statistics section."""
-        if self.analysis.results.cm_case_metrics is None:
-            return self._generate_empty_section(
-                "📊 Column Statistics", "No column statistics available"
+    def _kpis(self) -> list[str]:
+        cm = self.analysis.results.cm_case_metrics
+        affected = share = None
+        if cm is not None and cm.height > 0:
+            per_variable = (
+                cm.group_by("variable")
+                .agg(pl.col("indicated_pct").median().alias("median"))
+                .drop_nulls()
+                .sort("median", descending=True)
             )
+            if per_variable.height > 0:
+                affected = (str(per_variable["variable"][0]), per_variable["median"][0])
+            median_share = column_median(cm, "indicated_pct")
+            share = None if median_share is None else f"{median_share:.2f}%"
+        gap_length = column_median(cm, "gap_median_seconds")
+        adherence = column_median(cm, "gap_adh_rate")
+        return [
+            render_kpi(
+                "Most affected variable",
+                None if affected is None else affected[0],
+                "" if affected is None else f"median {affected[1]:.2f}% imperfect",
+            ),
+            render_kpi("Median imperfect share", share, "per case and variable"),
+            render_kpi(
+                "Median gap length",
+                None if gap_length is None else human_duration(gap_length),
+                "per case and variable",
+            ),
+            render_kpi(
+                "Median gap adherence",
+                None if adherence is None else f"{adherence:.2f}",
+                "share of gaps near the dominant length",
+            ),
+        ]
 
-        try:
-            case_level_table_html = (
-                self.analysis.results.cm_case_metrics.pivot(
-                    on="variable", index=self.analysis.id_col, values="indicated_pct"
+    def _column_statistics_section(self) -> str:
+        results = self.analysis.results
+        title = "Column statistics"
+        description = (
+            "How much of each column is imperfect per case, and how that share varies across cases."
+        )
+        if results.cm_case_metrics is None:
+            return render_section(
+                "column-statistics",
+                title,
+                not_computed("column_statistics"),
+                label="descriptive",
+                description=description,
+            )
+        wide = (
+            results.cm_case_metrics.pivot(
+                on="variable", index=self.analysis.id_col, values="indicated_pct"
+            )
+            .drop(self.analysis.id_col)
+            .to_pandas()
+            .describe()
+        )
+        body = "<h3>Imperfect share per case (%)</h3>" + pandas_to_html_table(wide)
+        plots = results.plots
+        body += render_plots(
+            [
+                (
+                    f"Distribution across cases: {col}",
+                    fig_to_html(plots.cs_imperfection_histogram.get(col))
+                    + fig_to_html(plots.cs_imperfection_boxplot.get(col)),
                 )
-                .drop(self.analysis.id_col)
-                .to_pandas()
-                .describe()
-                .to_html(
-                    index=True,
-                    table_id=None,
-                    classes="table",
-                    escape=False,
-                    float_format="%.4g",
+                for col in self.analysis.cols
+                if col in plots.cs_imperfection_histogram or col in plots.cs_imperfection_boxplot
+            ]
+        )
+        return render_section(
+            "column-statistics", title, body, label="descriptive", description=description
+        )
+
+    def _gap_statistics_section(self) -> str:
+        results = self.analysis.results
+        title = "Gap statistics"
+        description = (
+            "Length of the gaps of each column: time_length in seconds, count_clock_no as "
+            "number of discrete timestamps."
+        )
+        if results.gs_gaps_observation_runs is None:
+            return render_section(
+                "gap-statistics",
+                title,
+                not_computed("gap_statistics"),
+                label="descriptive",
+                description=description,
+            )
+        items = []
+        for col in self.analysis.cols:
+            gaps = results.gs_gaps_df.get(col)
+            if gaps is None or gaps.is_empty():
+                continue
+            summary = gaps.to_pandas()[["time_length", "count_clock_no"]].describe()
+            body = pandas_to_html_table(summary)
+            if col in results.plots.gs_gap_lengths_violin:
+                body += fig_to_html(results.plots.gs_gap_lengths_violin[col])
+            items.append((f"Gap lengths: {col}", body))
+        return render_section(
+            "gap-statistics",
+            title,
+            render_plots(items),
+            label="descriptive",
+            description=description,
+        )
+
+    def _gap_returns_section(self) -> str:
+        results = self.analysis.results
+        title = "Gap returns"
+        description = (
+            "Whether the first value after a gap (the gap return) depends on the gap length, "
+            "tested with Kruskal–Wallis and post hoc pairwise tests."
+        )
+        if results.gr_gap_returns is None:
+            return render_section(
+                "gap-returns",
+                title,
+                not_computed("gap_returns"),
+                label="exploratory",
+                description=description,
+            )
+        body = EXPLORATORY_NOTE
+        bins = self.analysis.gr_gap_and_return_bins
+        body += (
+            f'<p class="note">Gap-length bins: {bins} (quantiles in steps of 0.125 if not '
+            "given).</p>"
+        )
+        rows = [
+            {
+                "Column": col,
+                "H": kw.get("statistic"),
+                "p-value": format_p(kw.get("p_value")),
+                "eta²": kw.get("effect_size"),
+                "Confidence interval": f"{kw.get('ci_lower', float('nan')):.4g} – "
+                f"{kw.get('ci_upper', float('nan')):.4g}",
+            }
+            for col, kw in results.gr_gap_kruskal.items()
+            if isinstance(kw, dict)
+        ]
+        if rows:
+            body += "<h3>Kruskal–Wallis</h3>"
+            body += dataframe_to_html_table(pl.DataFrame(rows, strict=False), "Kruskal–Wallis")
+        plots = results.plots
+        items = []
+        for col in self.analysis.cols:
+            figures = [
+                fig_to_html(source[col])
+                for source in (
+                    plots.gr_gap_returns_boxplot,
+                    plots.gr_posthoc_pval_heatmap,
+                    plots.gr_posthoc_es_heatmap,
                 )
+                if source.get(col)
+            ]
+            if figures:
+                items.append((f"Gap returns: {col}", "".join(figures)))
+        body += render_plots(items)
+        return render_section(
+            "gap-returns", title, body, label="exploratory", description=description
+        )
+
+    def _markov_section(self) -> str:
+        results = self.analysis.results
+        title = "Markov chain"
+        description = (
+            "Transition probabilities between observed and imperfect values, pooled over "
+            "cases with every case weighted equally; they show persistence or switching of "
+            "imperfections."
+        )
+        body = not_computed("markov_chain_summary")
+        if results.mc_markov_summary:
+            body = render_plots(
+                [
+                    (f"Transition matrix: {col}", fig_to_html(results.plots.mc_heatmap[col]))
+                    for col in self.analysis.cols
+                    if col in results.plots.mc_heatmap
+                ]
             )
-        except Exception:
-            case_level_table_html = "<p>Unable to display column case-levelstatistics table</p>"
+        return render_section(
+            "markov-chain", title, body, label="descriptive", description=description
+        )
 
-        plots_html = ""
-        # Add plots if available
-        for col in self.analysis.cols:
-            # Collect both plots for this column
-            col_plots = []
-
-            if col in self.analysis.results.plots.cs_imperfection_histogram:
-                try:
-                    fig_html = fig_to_html(
-                        self.analysis.results.plots.cs_imperfection_histogram[col]
-                    )
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(f"<p>Error loading histogram for {col}: {str(e)}</p>")
-
-            if col in self.analysis.results.plots.cs_imperfection_boxplot:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.cs_imperfection_boxplot[col])
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(f"<p>Error loading boxplot for {col}: {str(e)}</p>")
-
-            # Only create the collapsible section if we have plots
-            if col_plots:
-                plots_content = "".join(col_plots)
-                plots_html += f"""
-                    <div class="plot-section">
-
-                    <div class="plot-header" onclick="togglePlot(this)">
-                        <h4>Imperfection Distribution - {col}</h4>
-                        <span class="plot-chevron">▼</span>
-                    </div>
-                    <div class="plot-container collapsible-plot">
-                        {plots_content}
-                    </div>
-                    </div>
-                """
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">📊 Column Statistics</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p>This section summarizes how often imperfections (e.g., missing values) occur in each column:</p>
-                    <ul>
-                        <li> Case-Level Statistics describe how imperfections are distributed within individual cases (mean, standard deviation, percentiles, etc.).</li>
-                    </ul>
-                    <p>The accompanying distribution plots illustrate how imperfections vary across cases.</p>
-                </div>
-
-
-                <div class="subsection">
-                    <div class="subsection-header">
-                        <h3>📋 Case-Level Statistics</h3>
-                        <span class="subsection-chevron">▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        <div class="table-container">
-                            {case_level_table_html}
-                        </div>
-                    </div>
-                </div>
-                <div class="subsection">
-                    <div class="subsection-header">
-                        <h3>📈 Distribution Plots</h3>
-                        <span class="subsection-chevron">▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {plots_html}
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_gap_statistics_section(self) -> str:
-        """Generates the gap statistics section."""
-        if self.analysis.results.gs_gaps_observation_runs is None:
-            return self._generate_empty_section("🔍 Gap Statistics", "No gap statistics available")
-
-        # Generate descriptive statistics for gs_gaps_df by column
-        gaps_describe_content = ""
-        if (
-            hasattr(self.analysis.results, "gs_gaps_df")
-            and self.analysis.results.gs_gaps_df is not None
-        ):
-            try:
-                # Generate descriptive statistics for each column
-                gaps_describe_tables = ""
-
-                # gs_gaps_df is a dict of polars dataframes
-                if isinstance(self.analysis.results.gs_gaps_df, dict):
-                    for col in self.analysis.cols:
-                        try:
-                            # Get the DataFrame for this specific column
-                            if col in self.analysis.results.gs_gaps_df:
-                                col_gaps_df = self.analysis.results.gs_gaps_df[col]
-
-                                if not col_gaps_df.is_empty():
-                                    # Get descriptive stats
-                                    describe_df = col_gaps_df.to_pandas()[
-                                        ["time_length", "count_clock_no"]
-                                    ].describe()
-
-                                    # Convert to HTML table
-                                    table_html = describe_df.to_html(
-                                        index=True,
-                                        table_id=None,
-                                        classes="table",
-                                        escape=False,
-                                        float_format="%.4g",
-                                    )
-
-                                    gaps_describe_tables += f"""
-                                        <div class="plot-section">
-                                            <div class="plot-header" onclick="togglePlot(this)">
-                                                <h4>📊 Gap Statistics Summary - {col}</h4>
-                                                <span class="plot-chevron">▼</span>
-                                            </div>
-                                            <div class="collapsible-plot">
-                                                <div class="table-container">
-                                                    {table_html}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    """
-                                else:
-                                    gaps_describe_tables += f"""
-                                        <div class="plot-section">
-                                            <div class="plot-header" onclick="togglePlot(this)">
-                                                <h4>📊 Gap Statistics Summary - {col}</h4>
-                                                <span class="plot-chevron">▼</span>
-                                            </div>
-                                            <div class="collapsible-plot">
-                                                <p>No gap data available for column {col}</p>
-                                            </div>
-                                        </div>
-                                    """
-                            else:
-                                gaps_describe_tables += (
-                                    f"<p>Column {col} not found in gap statistics data</p>"
-                                )
-                        except Exception as e:
-                            gaps_describe_tables += (
-                                f"<p>Error generating gap statistics for {col}: {str(e)}</p>"
-                            )
-
-                if gaps_describe_tables:
-                    gaps_information_content = """
-                    <div class="info">
-                        <strong>What this shows:</strong>
-                        <p> Descriptive statistics for gap lengths for each analyzed column.  </p>
-                        <p> Lengths are captured in seconds and count_clock_no is the number of discrete timestamps. </p>
-                        <p> The plots visualize the gap statistics summaries (time_length) as violin plots.  </p>
-                    </div>
-                    """
-                    gaps_describe_content = f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📊 Gap Descriptive Statistics by Column</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            {gaps_describe_tables}
-                        </div>
-                    </div>
-                    """
-            except Exception as e:
-                gaps_describe_content = f"<div class='warning'><p>Error generating gap descriptive statistics: {str(e)}</p></div>"
-
-        plots_html = ""
-        # Add gap plots if available
-        for col in self.analysis.cols:
-            if col in self.analysis.results.plots.gs_gap_lengths_violin:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.gs_gap_lengths_violin[col])
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>Gap Lengths - {col}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {fig_html}
-                            </div>
-                        </div>
-                    """
-                    gaps_plot_content = f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                             <h3>📈 Gap Analysis Plots</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            {plots_html}
-                        </div>
-                    </div>
-                    """
-                except Exception as e:
-                    plots_html += f"<p>Error loading gap plot for {col}: {str(e)}</p>"
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🔍 Gap Statistics</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                {gaps_information_content}
-                {gaps_describe_content}
-                {gaps_plot_content}
-            </div>
-        </section>
-        """
-
-    def _generate_gap_returns_section(self) -> str:
-        """Generates the gap returns analysis section."""
-        if self.analysis.results.gr_gap_returns is None:
-            return self._generate_empty_section(
-                "🔄 Gap Returns Analysis", "No gap returns analysis available"
+    def _autocorrelation_section(self) -> str:
+        results = self.analysis.results
+        title = "Autocorrelation"
+        description = (
+            "Whether imperfections cluster or repeat periodically in time: the "
+            "autocorrelation of the binary imperfection mask across lags "
+            f"(lags = {self.analysis.ac_autocorrelation_lags})."
+        )
+        body = not_computed("autocorrelation")
+        if results.ac_autocorrelation:
+            body = render_plots(
+                [
+                    (f"Autocorrelation: {col}", fig_to_html(results.plots.ac_lag_plot[col]))
+                    for col in self.analysis.cols
+                    if col in results.plots.ac_lag_plot
+                ]
             )
+        return render_section(
+            "autocorrelation", title, body, label="descriptive", description=description
+        )
 
-        # Add Kruskal-Wallis results if available
-        kruskal_content = ""
-        if self.analysis.results.gr_gap_kruskal:
-            kruskal_content = """<div class='subsection'>
-                        <div class='subsection-header'>
-                            <h3>🧮 Kruskal-Wallis Test Results</h3>
-                            <span class='subsection-chevron'>▼</span>
-                        </div>
-                        <div class="subsection-content">"""
-
-            # Create table for all columns
-            kruskal_content += "<div class='table-container'><table class='table'>"
-            kruskal_content += "<thead><tr><th>Column</th><th>H-Statistic</th><th>P-value</th><th>Effect Size (eta²)</th><th>Confidence Interval</th></tr></thead><tbody>"
-
-            for col, kw_result in self.analysis.results.gr_gap_kruskal.items():
-                if isinstance(kw_result, dict):
-                    statistic = kw_result.get("statistic", "N/A")
-                    p_value = kw_result.get("p_value", "N/A")
-                    effect_size = kw_result.get("effect_size", "N/A")
-                    ci_lower = kw_result.get("ci_lower", "N/A")
-                    ci_upper = kw_result.get("ci_upper", "N/A")
-
-                    # Format values
-                    stat_str = (
-                        f"{statistic:.4g}"
-                        if isinstance(statistic, (int, float))
-                        else str(statistic)
-                    )
-                    pval_str = (
-                        f"{p_value:.4g}" if isinstance(p_value, (int, float)) else str(p_value)
-                    )
-                    es_str = (
-                        f"{effect_size:.4g}"
-                        if isinstance(effect_size, (int, float))
-                        else str(effect_size)
-                    )
-                    ci_str = (
-                        f"{ci_lower:.4g} - {ci_upper:.4g}"
-                        if isinstance(ci_lower, (int, float)) and isinstance(ci_upper, (int, float))
-                        else str(ci_lower) + " - " + str(ci_upper)
-                    )
-
-                    kruskal_content += f"<tr><td>{col}</td><td>{stat_str}</td><td>{pval_str}</td><td>{es_str}</td><td>{ci_str}</td></tr>"
-
-            kruskal_content += "</tbody></table></div></div></div>"
-
-        plots_html = ""
-        # Add gap returns plots if available - group by column
-        for col in self.analysis.cols:
-            col_plots = []
-
-            # Collect all plots for this column
-            if col in self.analysis.results.plots.gr_gap_returns_boxplot:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.gr_gap_returns_boxplot[col])
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(f"<p>Error loading gap returns boxplot: {str(e)}</p>")
-
-            if (
-                col in self.analysis.results.plots.gr_posthoc_pval_heatmap
-                and self.analysis.results.plots.gr_posthoc_pval_heatmap[col]
-            ):
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.gr_posthoc_pval_heatmap[col])
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(f"<p>Error loading post-hoc p-value heatmap: {str(e)}</p>")
-
-            if (
-                col in self.analysis.results.plots.gr_posthoc_es_heatmap
-                and self.analysis.results.plots.gr_posthoc_es_heatmap[col]
-            ):
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.gr_posthoc_es_heatmap[col])
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(f"<p>Error loading post-hoc effect size heatmap: {str(e)}</p>")
-            if col_plots:
-                plots_content = "".join(col_plots)
-                plots_html += f"""
-                    <div class="plot-section">
-                    <div class="plot-header" onclick="togglePlot(this)">
-                    <h4>Gap Returns Analysis - {col}</h4>
-                    <span class="plot-chevron">▼</span>
-                    </div>
-                    <div class="plot-container collapsible-plot">
-                    {plots_content}
-                    </div>
-                    </div>
-                """
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🔄 Gap Returns Analysis</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                <strong>What this shows:</strong>
-                <p>A Kruskal–Wallis H test examines whether the first observation after a gap (the “gap return”) differs depending on the length of the gap:</p>
-                <ul>
-                    <li>If significant, post hoc pairwise tests identify which gap lengths differ.</li>
-                    <li>Boxplots visualize the distribution of these returns, highlighting differences across gap lengths.</li>
-                    <li>Predefined bins: {self.analysis.gr_gap_and_return_bins} (if None, quantiles [0.0, 0.125, …, 1.0] are used).</li>
-                    <li><em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
-                </ul>
-                </div>
-
-                {kruskal_content}
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📈 Gap Returns Analysis Plots</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {plots_html}
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_markov_section(self) -> str:
-        """Generates the Markov chain analysis section."""
-        if (
-            not hasattr(self.analysis.results, "mc_markov_summary")
-            or not self.analysis.results.mc_markov_summary
-        ):
-            return self._generate_empty_section(
-                "🔗 Markov Chain Analysis", "No Markov chain analysis available"
+    def _windowed_significance_section(self) -> str:
+        results = self.analysis.results
+        title = "Windowed significance"
+        description = (
+            "Mann–Whitney U tests compare values within a time window around an imperfect "
+            "timestamp with values outside it."
+        )
+        if results.ws_mwu_result is None:
+            return render_section(
+                "windowed-significance",
+                title,
+                not_computed("windowed_significance"),
+                label="case-robust",
+                description=description,
             )
+        analysis = self.analysis
+        body = (
+            f'<p class="note">Window: {analysis.ws_window_size}, location: '
+            f"{analysis.ws_window_location}. <code>p_val_cluster</code> and "
+            "<code>significance_cluster</code> account for rows of the same case belonging "
+            "together; the rank-biserial effect size and its CI are case-weighted, so every "
+            "case counts equally whatever its length.</p>"
+        )
+        body += pandas_to_html_table(results.ws_mwu_result.to_pandas(), index=False)
+        plots = results.plots
+        items = []
+        for col in analysis.cols:
+            figures = [
+                fig_to_html(source[col])
+                for source in (plots.ws_overlay_histogram, plots.ws_multi_boxplot)
+                if col in source
+            ]
+            if figures:
+                items.append((f"Windowed significance: {col}", "".join(figures)))
+        body += render_plots(items)
+        return render_section(
+            "windowed-significance", title, body, label="case-robust", description=description
+        )
 
-        # Add Markov plots if available
-        plots_html = ""
-        for col in self.analysis.cols:
-            if col in self.analysis.results.plots.mc_heatmap:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.mc_heatmap[col])
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>Markov Chain Heatmap - {col}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {fig_html}
-                            </div>
-                        </div>
-                    """
-                except Exception as e:
-                    plots_html += f"<p>Error loading Markov plot for {col}: {str(e)}</p>"
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🔗 Markov Chain Analysis</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p>This section models imperfections as a Markov chain. Heatmaps present the transition matrix for each column, pooled over cases with every case weighted equally:</p>
-                    <ul>
-                        <li>Probabilities of moving from indicated/imperfect values to observed values (and vice versa) are shown.</li>
-                        <li>This highlights persistence or switching patterns of imperfections over time.</li>
-                    </ul>
-                    </div>
-
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📈 Markov Chain Visualizations</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {plots_html}
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_autocorrelation_section(self) -> str:
-        """Generates the autocorrelation analysis section."""
-        if (
-            not hasattr(self.analysis.results, "ac_autocorrelation")
-            or not self.analysis.results.ac_autocorrelation
-        ):
-            return self._generate_empty_section(
-                "📈 Autocorrelation Analysis", "No autocorrelation analysis available"
+    def _datetime_section(self) -> str:
+        results = self.analysis.results
+        title = "Date and time"
+        description = (
+            "Imperfections by month, weekday and hour of the day; the heatmaps show "
+            "seasonality and daily cycles."
+        )
+        if not results.dt_date_time_statistics:
+            return render_section(
+                "date-and-time",
+                title,
+                not_computed("date_time_statistics"),
+                label="descriptive",
+                description=description,
             )
-
-        # Add autocorrelation plots if available
-        plots_html = ""
+        items = []
         for col in self.analysis.cols:
-            if col in self.analysis.results.plots.ac_lag_plot:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.ac_lag_plot[col])
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>Autocorrelation Function - {col}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {fig_html}
-                            </div>
-                        </div>
-                    """
-                except Exception as e:
-                    plots_html += f"<p>Error loading autocorrelation plot for {col}: {str(e)}</p>"
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">📈 Autocorrelation Analysis</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p>Autocorrelation measures whether imperfections cluster in time:</p>
-                    <ul>
-                        <li>Scatter plots display correlation values at different time lags (lags = {self.analysis.ac_autocorrelation_lags}).</li>
-                        <li>The sample autocorrelation function (ACF) quantifies how the binary imperfection mask (imperfect vs. valid) relates to itself across various lags.</li>
-                    </ul>
-                    <p>This indicates whether imperfections tend to repeat periodically or cluster together.</p>
-                </div>
-
-
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📈 Autocorrelation Plots</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {plots_html}
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_windowed_significance_section(self) -> str:
-        """Generates the windowed significance analysis section."""
-        if (
-            not hasattr(self.analysis.results, "ws_mwu_result")
-            or self.analysis.results.ws_mwu_result is None
-        ):
-            return self._generate_empty_section(
-                "🪟 Windowed Significance Analysis",
-                "No windowed significance analysis available",
-            )
-
-        try:
-            table_html = self.analysis.results.ws_mwu_result.to_pandas().to_html(
-                index=False,
-                table_id=None,
-                classes="table",
-                escape=False,
-                float_format="%.4g",
-            )
-        except Exception as e:
-            table_html = f"<p>Unable to display windowed significance table: {str(e)}</p>"
-
-        # Add windowed significance plots if available
-        plots_html = ""
-        for col in self.analysis.cols:
-            col_plots = []
-
-            # Collect all plots for this column
-            if col in self.analysis.results.plots.ws_overlay_histogram:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.ws_overlay_histogram[col])
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(
-                        f"<p>Error loading windowed significance overlay plot: {str(e)}</p>"
-                    )
-
-            if col in self.analysis.results.plots.ws_multi_boxplot:
-                try:
-                    fig_html = fig_to_html(self.analysis.results.plots.ws_multi_boxplot[col])
-                    col_plots.append(fig_html)
-                except Exception as e:
-                    col_plots.append(
-                        f"<p>Error loading windowed significance boxplot: {str(e)}</p>"
-                    )
-
-            # Only create the collapsible section if we have plots
-            if col_plots:
-                plots_content = "".join(col_plots)
-                plots_html += f"""
-                    <div class="plot-section">
-                    <div class="plot-header" onclick="togglePlot(this)">
-                        <h4>Windowed Significance Analysis - {col}</h4>
-                        <span class="plot-chevron">▼</span>
-                    </div>
-                    <div class="plot-container collapsible-plot">
-                        {plots_content}
-                    </div>
-                    </div>
-                """
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🪟 Windowed Significance Analysis</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p>Mann–Whitney U-tests compare values within a fixed time window around an imperfect timestamp against values outside the window:</p>
-                    <ul>
-                        <li>Window duration: {self.analysis.ws_window_size}</li>
-                        <li>Window location: {self.analysis.ws_window_location} (before, after, or both sides)</li>
-                        <li>This tests whether imperfections coincide with significantly different observations in the time series.</li>
-                        <li><code>p_val_cluster</code> / <code>significance_cluster</code> account for rows of the same case belonging together; the effect size (rank-biserial) and its CI are case-weighted, so every case counts equally whatever its length.</li>
-                        <li>Histograms and boxplots visualize the two distributions, making differences visible.</li>
-                    </ul>
-                </div>
-
-
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📋 Windowed Analysis Results</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        <div class="table-container">
-                            {table_html}
-                        </div>
-                    </div>
-                </div>
-
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📈 Windowed Significance Plots</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {plots_html}
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_datetime_section(self) -> str:
-        """Generates the datetime analysis section."""
-        if (
-            not hasattr(self.analysis.results, "dt_date_time_statistics")
-            or not self.analysis.results.dt_date_time_statistics
-        ):
-            return self._generate_empty_section(
-                "🕐 DateTime Analysis", "No datetime analysis available"
-            )
-
-        datetime_content = ""
-        for col, datetime_data in self.analysis.results.dt_date_time_statistics.items():
-            try:
-                if isinstance(datetime_data, dict):
-                    # Create collapsible tables for each statistic
-                    tables_html = ""
-                    for stat_name, df_data in datetime_data.items():
-                        try:
-                            # Convert polars DataFrame to HTML table
-                            table_html = df_data.to_pandas().to_html(
-                                index=False,
-                                table_id=None,
-                                classes="table",
-                                escape=False,
-                                float_format="%.4g",
-                            )
-                            tables_html += f"""
-                                <div class="plot-section">
-                                    <div class="plot-header" onclick="togglePlot(this)">
-                                        <h4>{stat_name}</h4>
-                                        <span class="plot-chevron">▼</span>
-                                    </div>
-                                    <div class="plot-container collapsible-plot">
-                                        <div class="table-container">
-                                            {table_html}
-                                        </div>
-                                    </div>
-                                </div>
-                            """
-                        except Exception as e:
-                            tables_html += (
-                                f"<p>Error displaying table for {stat_name}: {str(e)}</p>"
-                            )
-
-                    datetime_content += f"""
-                    <div class="plot-section">
-                        <div class="plot-header" onclick="togglePlot(this)">
-                            <h4>🕐 {col}</h4>
-                            <span class="plot-chevron">▼</span>
-                        </div>
-                        <div class="collapsible-plot">
-                            {tables_html}
-                        </div>
-                    </div>
-                    """
-                else:
-                    datetime_content += f"""
-                    <div class="plot-section">
-                        <div class="plot-header" onclick="togglePlot(this)">
-                            <h4>🕐 {col}</h4>
-                            <span class="plot-chevron">▼</span>
-                        </div>
-                        <div class="collapsible-plot">
-                            <p>{str(datetime_data)}</p>
-                        </div>
-                    </div>
-                    """
-            except Exception as e:
-                datetime_content += f"<p>Error displaying datetime data for {col}: {str(e)}</p>"
-
-        # Add datetime plots if available
-        plots_html = ""
-        for col in self.analysis.cols:
-            if col in self.analysis.results.plots.dt_month_daytime_heatmap:
-                try:
-                    fig_html = fig_to_html(
-                        self.analysis.results.plots.dt_month_daytime_heatmap[col]
-                    )
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>DateTime Heatmap - {col}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {fig_html}
-                            </div>
-                        </div>
-                    """
-                except Exception as e:
-                    plots_html += f"<p>Error loading datetime plot for {col}: {str(e)}</p>"
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🕐 DateTime Analysis</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p>This section breaks down imperfections by temporal features:</p>
-                    <ul>
-                        <li>Distributions are analyzed across months, weekdays, and hours of the day for each column.</li>
-                        <li>Heatmaps illustrate how the percentage of imperfections varies over time, highlighting potential seasonality and daily cycles.</li>
-                    </ul>
-                </div>
-
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📋 DateTime Statistics</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {datetime_content}
-                    </div>
-                </div>
-
-                <div class='subsection'>
-                    <div class='subsection-header'>
-                        <h3>📈 DateTime Visualizations</h3>
-                        <span class='subsection-chevron'>▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        {plots_html}
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_empty_section(self, title: str, message: str) -> str:
-        """Generates an empty section with a warning message."""
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">{title}</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="warning">
-                    <p>{message}</p>
-                </div>
-            </div>
-        </section>
-        """
+            body = ""
+            for name, table in results.dt_date_time_statistics.get(col, {}).items():
+                body += f"<h3>{name}</h3>" + pandas_to_html_table(table.to_pandas(), index=False)
+            if col in results.plots.dt_month_daytime_heatmap:
+                body += fig_to_html(results.plots.dt_month_daytime_heatmap[col])
+            if body:
+                items.append((f"Date and time: {col}", body))
+        return render_section(
+            "date-and-time",
+            title,
+            render_plots(items),
+            label="descriptive",
+            description=description,
+        )

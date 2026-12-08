@@ -1,877 +1,362 @@
-"""
-HTML Report Generator for Intervariable Imperfection Analysis
+"""HTML report generator of the intervariable imperfection analysis."""
 
-This module contains all the HTML generation logic for creating comprehensive reports with collapsible sections and interactive elements.
-"""
-
-from datetime import datetime
 from pathlib import Path
 
 import polars as pl
 
 from imperfekt.analysis.utils.html_reporting_helpers import (
+    build_meta,
+    column_median,
+    dataframe_to_html_table,
     fig_to_html,
-    get_apple_style_css,
-    get_javascript,
+    format_p,
+    not_computed,
+    pandas_to_html_table,
+    render_kpi,
+    render_label,
+    render_plots,
+    render_report,
+    render_section,
+)
+
+EXPLORATORY_NOTE = (
+    '<p class="note">Exploratory: rows of the same case are treated as independent, so '
+    "p-values are too small with repeated measurements per case.</p>"
 )
 
 
+def _pair_title(pair_key: str) -> str:
+    return pair_key.replace("_vs_", " vs ").replace("_", " ").title()
+
+
 class IntervariableHTMLReportGenerator:
-    """Generates HTML reports for intervariable imperfection analysis results."""
+    """Generates the HTML report of the intervariable imperfection analysis results."""
 
     def __init__(self, analysis_instance):
         """
-        Initialize the report generator.
-
         Args:
-            analysis_instance: The Intervariable instance containing results
+            analysis_instance: The Intervariable instance containing the results.
         """
         self.analysis = analysis_instance
 
     def generate_report(
-        self, report_path: str = "intervariable_report.html", title: str | None = None
+        self,
+        report_path: str = "intervariable_report.html",
+        title: str | None = None,
+        aspect_links: dict[str, str] | None = None,
     ) -> Path:
         """
-        Generates an HTML report from the analysis results.
+        Writes the HTML report to ``save_path / report_path``.
 
         Args:
-            report_path: The filename for the HTML report
+            report_path: The filename of the report.
+            title: Optional addition to the report title.
+            aspect_links: Display name -> relative href of the reports of all aspects.
 
         Returns:
-            Path to the generated report file
+            Path to the generated report file.
         """
-        # Get full report path
         full_report_path = self.analysis.save_path / report_path
-
-        # Generate HTML content
-        html_content = self._generate_html_content(title=title)
-
-        # Write to file
-        with open(full_report_path, "w", encoding="utf-8") as f:
-            f.write(html_content)
-
+        full_report_path.write_text(
+            self._generate_html_content(title, aspect_links), encoding="utf-8"
+        )
         return full_report_path
 
-    # Update the _generate_html_content method to include all sections
-    def _generate_html_content(self, title: str | None = None) -> str:
-        """Generates the complete HTML content for the report."""
-        # Get current timestamp
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    def _generate_html_content(
+        self, title: str | None = None, aspect_links: dict[str, str] | None = None
+    ) -> str:
+        sections = [
+            ("row-statistics", "Row statistics", self._row_statistics_section()),
+            ("mcar-test", "MCAR test", self._mcar_section()),
+            ("mar-mnar-test", "MAR/MNAR test", self._mar_mnar_section()),
+            (
+                "symmetric-correlation",
+                "Symmetric correlation",
+                self._symmetric_correlation_section(),
+            ),
+            (
+                "asymmetric-correlation",
+                "Asymmetric correlation",
+                self._asymmetric_correlation_section(),
+            ),
+        ]
+        return render_report(
+            aspect="Intervariable",
+            title=title,
+            meta=build_meta(self.analysis),
+            kpis=self._kpis(),
+            sections=sections,
+            heading="Do imperfections of different variables occur together?",
+            intro="How complete each row is, whether the imperfection mechanism looks "
+            "random, and how imperfections of different variables relate.",
+            aspect_links=aspect_links,
+        )
 
-        # Start building HTML
-        html = f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Intervariable Imperfection Analysis Report</title>
-        <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
-        <style>
-            {get_apple_style_css()}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <header class="header">
-                <div class="header-content">
-                    <h1>📊 Intervariable Imperfection Analysis Report{f" - {title}" if title else ""}</h1>
-                    <div class="metadata">
-                        <span class="badge">Generated: {timestamp}</span>
-                        <span class="badge">Analyzed Imperfection: {self.analysis.imperfection}</span>
-                        <span class="badge">Columns: {len(self.analysis.cols)}</span>
-                        <span class="badge">α = {self.analysis.alpha}</span>
-                        <span class="badge">Total Observations: {self.analysis.df.height}, Unique Encounters: {self.analysis.df.select(pl.col(self.analysis.id_col).n_unique()).item()}</span>
-                    </div>
-                </div>
-            </header>
+    def _kpis(self) -> list[str]:
+        results = self.analysis.results
+        empty = results.rs_empty_statistics
+        co_concentration = column_median(results.cm_case_metrics, "co_concentration")
 
-            <main class="main-content">
-                {self._generate_row_statistics_section()}
-                {self._generate_mcar_test_section()}
-                {self._generate_mar_mnar_test_section()}
-                {self._generate_symmetric_correlation_section()}
-                {self._generate_asymmetric_correlation_section()}
-            </main>
+        p_value = None
+        if results.mcar_results is not None:
+            little = results.mcar_results.get("little_mcar_test")
+            if isinstance(little, dict) and little.get("p_value") is not None:
+                p_value = format_p(float(little["p_value"]))
 
-            <footer class="footer">
-                <p>Report generated by Imperfekt Analysis Framework</p>
-            </footer>
-        </div>
-        <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
-        <script>
-            {get_javascript()}
-        </script>
-    </body>
-    </html>
-    """
-        return html
+        mnar = None
+        mar_mnar = results.mar_mnar_results
+        if mar_mnar is not None and mar_mnar.height > 0:
+            mnar = f"{(mar_mnar['decision'] == 'Likely MNAR').sum()}/{mar_mnar.height}"
+        return [
+            render_kpi(
+                "All-imperfect rows",
+                None if not empty else str(empty[0]),
+                "" if not empty else f"{empty[1]:.2f}% of rows",
+            ),
+            render_kpi(
+                "Median co-concentration",
+                None if co_concentration is None else f"{co_concentration:.2f}%",
+                "of variables imperfect when any is",
+            ),
+            render_kpi("Little's MCAR p", p_value, "exploratory"),
+            render_kpi("Likely MNAR", mnar, "exploratory"),
+        ]
 
-    def _generate_row_statistics_section(self) -> str:
-        """Generates the row statistics section."""
-        if self.analysis.results.cm_case_metrics is None:
-            return self._generate_empty_section("📊 Row Statistics", "No row statistics available")
-
-        # Case-level row statistics table
-        try:
-            case_level_table_html = (
-                self.analysis.results.cm_case_metrics.drop(self.analysis.id_col)
-                .to_pandas()
-                .describe()
-                .to_html(
-                    index=True,
-                    table_id=None,
-                    classes="table",
-                    escape=False,
-                    float_format="%.4g",
-                )
+    def _row_statistics_section(self) -> str:
+        results = self.analysis.results
+        title = "Row statistics"
+        description = (
+            "How complete each row (timestamp) is across all columns, summarised per case."
+        )
+        if results.cm_case_metrics is None:
+            return render_section(
+                "row-statistics",
+                title,
+                not_computed("row_statistics"),
+                label="descriptive",
+                description=description,
             )
-        except Exception:
-            case_level_table_html = "<p>Unable to display case-level row statistics table</p>"
-
-        # Empty statistics if available
-        empty_stats_content = ""
-        if self.analysis.results.rs_empty_statistics:
-            try:
-                empty_count, empty_pct = self.analysis.results.rs_empty_statistics
-                empty_stats_content = f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>🔍 All-Null Rows Statistics</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="grid">
-                                <div class="card">
-                                    <div class="metric">
-                                        <div class="metric-value">{empty_count}</div>
-                                        <div class="metric-label">Total All-Null Rows</div>
-                                    </div>
-                                </div>
-                                <div class="card">
-                                    <div class="metric">
-                                        <div class="metric-value">{empty_pct:.2f}%</div>
-                                        <div class="metric-label">Percentage of All-Null Rows</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                """
-            except Exception:
-                empty_stats_content = ""
-
-        # Add case-level statistics plots
-        plots_html = ""
-        if (
-            self.analysis.results.plots.rs_case_level_histogram
-            and self.analysis.results.plots.rs_case_level_boxplot
-        ):
-            try:
-                histogram_html = fig_to_html(self.analysis.results.plots.rs_case_level_histogram)
-                boxplot_html = fig_to_html(self.analysis.results.plots.rs_case_level_boxplot)
-
-                plots_html = f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📈 Row Statistics Visualizations</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="plot-section">
-                                <div class="plot-header" onclick="togglePlot(this)">
-                                    <h4>Average Imperfect Variables Distribution</h4>
-                                    <span class="plot-chevron">▼</span>
-                                </div>
-                                <div class="plot-container collapsible-plot">
-                                    {histogram_html}
-                                    {boxplot_html}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                """
-            except Exception as e:
-                plots_html = f"<p>Error loading row statistics plots: {str(e)}</p>"
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">📊 Row Statistics</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p><em>This section describes how complete each row (timestamp) is across all columns.</em></p>
-                    <ul>
-                        <li><em>Case-Level Completeness:</em> Distribution of average row completeness per case, showing how data quality varies across individuals.</li>
-                    </ul>
-                    <p><em>Histograms and boxplots visualize how completeness is distributed across cases.</em></p>
-                </div>
-                {empty_stats_content}
-                <div class="subsection">
-                    <div class="subsection-header">
-                        <h3>📋 Case-Level Row Completeness Statistics</h3>
-                        <span class="subsection-chevron">▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        <div class="table-container">
-                            {case_level_table_html}
-                        </div>
-                    </div>
-                </div>
-
-                {plots_html}
-            </div>
-        </section>
-        """
-
-    def _generate_mcar_test_section(self) -> str:
-        """Generates the MCAR test section."""
-        if self.analysis.results.mcar_results is None:
-            return self._generate_empty_section("🎯 MCAR Test", "No MCAR test results available")
-
-        # MCAR test results
-        mcar_content = ""
-        try:
-            little_test = self.analysis.results.mcar_results.get(
-                "little_mcar_test", "No test results"
+        body = ""
+        if results.rs_empty_statistics:
+            count, pct = results.rs_empty_statistics
+            body += f'<p class="note">All-imperfect rows: {count} ({pct:.2f}% of rows).</p>'
+        per_case = results.cm_case_metrics.drop(self.analysis.id_col).to_pandas().describe()
+        body += "<h3>Row completeness per case</h3>" + pandas_to_html_table(per_case)
+        plots = results.plots
+        if plots.rs_case_level_histogram and plots.rs_case_level_boxplot:
+            body += render_plots(
+                [
+                    (
+                        "Average share of imperfect variables per case",
+                        fig_to_html(plots.rs_case_level_histogram)
+                        + fig_to_html(plots.rs_case_level_boxplot),
+                    )
+                ]
             )
-            # Format the Little's MCAR test results as a table
-            if isinstance(little_test, dict):
-                test_statistic = little_test.get("test_statistic", "N/A")
-                degrees_of_freedom = little_test.get("degrees_of_freedom", "N/A")
-                p_value = little_test.get("p_value", "N/A")
-                significant = little_test.get("significant", "N/A")
-                phi = little_test.get("phi", "N/A")
-                cramers_v = little_test.get("cramers_v", "N/A")
-                complete_cases = little_test.get("complete_cases", "N/A")
+        return render_section(
+            "row-statistics", title, body, label="descriptive", description=description
+        )
 
-                # Determine significance interpretation
-                significance_text = "Yes (Reject MCAR)" if significant else "No (Accept MCAR)"
-                significance_class = "warning" if significant else "info"
-
-                # Safe formatting function for numpy types
-                def safe_format(value, decimals=4):
-                    try:
-                        if hasattr(value, "item"):  # numpy scalar
-                            value = value.item()
-                        if isinstance(value, (int, float)):
-                            return f"{value:.{decimals}f}"
-                        else:
-                            return str(value)
-                    except Exception:
-                        return str(value)
-
-                # Format p-value specially
-                def format_p_value(p_val):
-                    try:
-                        if hasattr(p_val, "item"):  # numpy scalar
-                            p_val = p_val.item()
-                        if isinstance(p_val, (int, float)):
-                            if p_val == 0.0 or p_val < 0.000001:
-                                return "< 0.000001"
-                            else:
-                                return f"{p_val:.6f}"
-                        else:
-                            return str(p_val)
-                    except Exception:
-                        return str(p_val)
-
-                little_test_table = f"""
-                    <div class="table-container">
-                        <table class="table">
-                            <thead>
-                                <tr>
-                                    <th>Statistic</th>
-                                    <th>Value</th>
-                                    <th>Interpretation</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td>Test Statistic (χ²)</td>
-                                    <td>{safe_format(test_statistic)}</td>
-                                    <td>Chi-squared test statistic</td>
-                                </tr>
-                                <tr>
-                                    <td>Degrees of Freedom</td>
-                                    <td>{degrees_of_freedom}</td>
-                                    <td>Number of degrees of freedom</td>
-                                </tr>
-                                <tr>
-                                    <td>P-value</td>
-                                    <td>{format_p_value(p_value)}</td>
-                                    <td>Probability of observing this result under MCAR</td>
-                                </tr>
-                                <tr>
-                                    <td>Significant (α = {self.analysis.alpha})</td>
-                                    <td>{significance_text}</td>
-                                    <td>Statistical significance at α = {self.analysis.alpha}</td>
-                                </tr>
-                                <tr>
-                                    <td>Phi Coefficient</td>
-                                    <td>{safe_format(phi)}</td>
-                                    <td>Effect size measure (0 = no association, 1 = perfect association)</td>
-                                </tr>
-                                <tr>
-                                    <td>Cramér's V</td>
-                                    <td>{safe_format(cramers_v)}</td>
-                                    <td>Normalized effect size (0 = no association, 1 = perfect association)</td>
-                                </tr>
-                                <tr>
-                                    <td>Complete Cases</td>
-                                    <td>{complete_cases}</td>
-                                    <td>Number of observations with no missing values</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                """
-                mcar_content = """
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p><em>This test evaluates whether data are “Missing Completely At Random” (MCAR).</em></p>
-                    <ul>
-                        <li>A significant result (p &lt; α) suggests that missingness is NOT completely at random.</li>
-                        <li><em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
-                        <li>Pattern table and upset plot show how imperfection patterns are distributed across variables.</li>
-                    </ul>
-                </div>
-                """
-                mcar_content += f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>🧪 Little's MCAR Test Results</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="{significance_class}">
-                                <p><strong>Result:</strong> {significance_text}</p>
-                            </div>
-                            {little_test_table}
-                        </div>
-                    </div>
-                """
-            else:
-                # Fallback for non-dict results
-                mcar_content = f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>🧪 Little's MCAR Test Results</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="info">
-                                <p><strong>Test Result:</strong> {str(little_test)}</p>
-                                <p><em>This test checks if missing data is Missing Completely At Random (MCAR) across all variables.</em></p>
-                            </div>
-                        </div>
-                    </div>
-                """
-
-            # Add missing data patterns table
-            if "patterns" in self.analysis.results.mcar_results:
-                patterns_table_html = (
-                    self.analysis.results.mcar_results["patterns"]
-                    .to_pandas()
-                    .to_html(index=False, table_id=None, classes="table", escape=False)
-                )
-
-                mcar_content += f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📊 Missing Data Patterns</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="table-container">
-                                {patterns_table_html}
-                            </div>
-                        </div>
-                    </div>
-                """
-
-        except Exception as e:
-            mcar_content = f"<p>Error displaying MCAR results: {str(e)}</p>"
-
-        # UpSet plot
-        upset_plot_html = ""
-        if self.analysis.results.plots.mcar_upset_plot:
-            try:
-                upset_html = fig_to_html(self.analysis.results.plots.mcar_upset_plot)
-                upset_plot_html = f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📈 Co-Imperfection UpSet Plot</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="plot-container">
-                                {upset_html}
-                            </div>
-                        </div>
-                    </div>
-                """
-            except Exception as e:
-                upset_plot_html = f"<p>Error loading UpSet plot: {str(e)}</p>"
-
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🎯 MCAR Test</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                {mcar_content}
-                {upset_plot_html}
-            </div>
-        </section>
-        """
-
-    def _generate_mar_mnar_test_section(self) -> str:
-        """Generates the MAR/MNAR test section."""
-        if self.analysis.results.mar_mnar_results is None:
-            return self._generate_empty_section(
-                "🔬 MAR/MNAR Test", "No MAR/MNAR test results available"
+    def _mcar_section(self) -> str:
+        results = self.analysis.results
+        title = "MCAR test"
+        description = (
+            "Little's test of whether data are missing completely at random; a significant "
+            "result (p &lt; α) means missingness is not completely at random."
+        )
+        if results.mcar_results is None:
+            return render_section(
+                "mcar-test",
+                title,
+                not_computed("mcar_test"),
+                label="exploratory",
+                description=description,
             )
-
-        try:
-            table_html = self.analysis.results.mar_mnar_results.to_pandas().to_html(
-                index=False,
-                table_id=None,
-                classes="table",
-                escape=False,
-                float_format="%.4g",
+        body = EXPLORATORY_NOTE
+        little = results.mcar_results.get("little_mcar_test")
+        if isinstance(little, dict):
+            alpha = self.analysis.alpha
+            verdict = "Reject MCAR" if little.get("significant") else "No evidence against MCAR"
+            rows = [
+                ("Test statistic (χ²)", little.get("test_statistic"), "Chi-squared statistic"),
+                ("Degrees of freedom", little.get("degrees_of_freedom"), ""),
+                ("p-value", format_p(float(little["p_value"])), "Probability under MCAR"),
+                (f"Significant (α = {alpha})", verdict, ""),
+                ("Phi", little.get("phi"), "Effect size, 0 = no association"),
+                ("Cramér's V", little.get("cramers_v"), "Normalised effect size"),
+                ("Complete cases", little.get("complete_cases"), "Rows without missing values"),
+            ]
+            table = pl.DataFrame(
+                {
+                    "Statistic": [r[0] for r in rows],
+                    "Value": [_plain(r[1]) for r in rows],
+                    "Interpretation": [r[2] for r in rows],
+                }
             )
-        except Exception:
-            table_html = "<p>Unable to display MAR/MNAR test results</p>"
+            body += "<h3>Little's MCAR test</h3>" + dataframe_to_html_table(table, title)
+        patterns = results.mcar_results.get("patterns")
+        if patterns is not None:
+            body += "<h3>Missing data patterns</h3>" + pandas_to_html_table(
+                patterns.to_pandas(), index=False
+            )
+        if results.plots.mcar_upset_plot:
+            body += "<h3>Co-imperfection UpSet plot</h3>" + fig_to_html(
+                results.plots.mcar_upset_plot
+            )
+        return render_section(
+            "mcar-test", title, body, label="exploratory", description=description
+        )
 
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🔬 MAR/MNAR Test</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="info">
-                    <strong>What this shows:</strong>
-                    <p><em>This analysis distinguishes between “Missing At Random” (MAR) and “Missing Not At Random” (MNAR).</em></p>
-                    <ul>
-                        <li><em>MAR model:</em> Uses predictors from other variables and severity indicators.</li>
-                        <li><em>MNAR model:</em> Adds the lagged value of the same variable to detect systematic missingness tied to its own past values.</li>
-                        <li>A Likelihood Ratio Test compares the two models to evaluate whether missingness follows MAR or MNAR patterns.</li>
-                        <li><em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
-                    </ul>
-                </div>
+    def _mar_mnar_section(self) -> str:
+        results = self.analysis.results
+        title = "MAR/MNAR test"
+        description = (
+            "Likelihood-ratio test of a MAR model (other variables as predictors) against a "
+            "MNAR model that adds the variable's own lagged value."
+        )
+        if results.mar_mnar_results is None:
+            return render_section(
+                "mar-mnar-test",
+                title,
+                not_computed("mar_mnar_test"),
+                label="exploratory",
+                description=description,
+            )
+        body = EXPLORATORY_NOTE + pandas_to_html_table(
+            results.mar_mnar_results.to_pandas(), index=False
+        )
+        return render_section(
+            "mar-mnar-test", title, body, label="exploratory", description=description
+        )
 
-                <div class="subsection">
-                    <div class="subsection-header">
-                        <h3>📋 Temporal MAR/MNAR Test Results</h3>
-                        <span class="subsection-chevron">▼</span>
-                    </div>
-                    <div class="subsection-content">
-                        <div class="table-container">
-                            {table_html}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-        """
-
-    def _generate_symmetric_correlation_section(self) -> str:
-        """Generates the symmetric correlation section."""
-        content_parts = []
-        content_parts.append(f"""
-            <div class="info">
-                <strong>What this shows:</strong>
-                <p><em>This section quantifies associations between imperfection patterns of different variables.</em></p>
-                <p>Symmetric correlation asks whether missingness in variable A is associated with missingness in variable B, treating both sides equally.</p>
-                <ol>
-                    <li>A Pearson correlation test assesses the strength and direction of relationships between imperfections of variables, visualized in a heatmap.</li>
-                    <li>Chi-squared tests check for independence between missingness in pairs of variables. <em>Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.</em></li>
-                    <ul><li>Cramér’s V measures association strength:
-                    <ul>
-                        <li>0.00: Negligible</li>
-                        <li>0.10: Weak</li>
-                        <li>0.30: Moderate</li>
-                        <li>0.50: Strong</li>
-                        <li>1.00: Perfect</li>
-                    </ul>
-                    </li></ul>
-                    <li>Scatter plots show lagged (lag={self.analysis.sc_max_lag}) symmetric correlations, identifying clusters or periodic patterns of missingness.</li>
-                    <ul>
-                    <li>Example:
-                        If col_x leads col_y by 2 time points, the cross-correlation at lag -2 will be positive.
-                        Meaning that if col_x is missing, col_y is likely to be missing 2 time points later.
-                        Or: At a positive lag, the cross-correlation indicates how likely col_y is to be missing after col_x is missing.
-                    </li>
-                    </ul>
-                </ol>
-            </div>
-        """)
-
-        # Correlation matrix results
-        if self.analysis.results.sc_symmetric_correlation is not None:
-            try:
-                corr_heatmap = self.analysis.results.plots.sc_correlation_heatmap
-
-                # Check if the heatmap object exists before processing it
-                if corr_heatmap:
-                    fig_html = fig_to_html(corr_heatmap)
-                    content_parts.append(f"""
-                        <div class="subsection">
-                            <div class="subsection-header">
-                                <h3>📊 Imperfection Correlation Matrix</h3>
-                                <span class="subsection-chevron">▼</span>
-                            </div>
-                            <div class="subsection-content">
-                                <div class="plot-section">
-                                    <div class="plot-header" onclick="togglePlot(this)">
-                                        <h4>Heatmap</h4>
-                                        <span class="plot-chevron">▼</span>
-                                    </div>
-                                    <div class="plot-container collapsible-plot">
-                                        {fig_html}
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    """)
-            except Exception as e:
-                content_parts.append(f"<p>Error displaying correlation matrix: {str(e)}</p>")
-
-        # Sensitivity of phi to the row set (occasions vs. all rows)
-        sens = self.analysis.results.sc_row_set_sensitivity
+    def _symmetric_correlation_section(self) -> str:
+        results = self.analysis.results
+        title = "Symmetric correlation"
+        description = (
+            "Whether missingness in variable A is associated with missingness in variable B, "
+            "treating both sides equally."
+        )
+        body = ""
+        plots = results.plots
+        if results.sc_symmetric_correlation is not None and plots.sc_correlation_heatmap:
+            body += "<h3>Imperfection correlation (Pearson)</h3>"
+            body += fig_to_html(plots.sc_correlation_heatmap)
+        sens = results.sc_row_set_sensitivity
         if sens is not None and sens.height > 0:
-            try:
-                sens_html = sens.to_pandas().to_html(
-                    index=False, classes="table", escape=False, float_format="%.4g"
-                )
-                content_parts.append(f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>⚖️ Row-Set Sensitivity (occasions vs. all rows)</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="info">
-                                <p>The co-imperfection above is computed on occasions only (rows with at least one observed value). That restriction removes exactly the rows where all variables are missing together, so it can make phi too small, even negative for variables that are missing independently. On every row, artificial all-null rows of an upsampled grid make phi too large instead. If phi differs clearly between the two columns, the row choice drives the result for that pair: check how the data was recorded (see "Diagnosing block missingness" in the README) before interpreting it.</p>
-                            </div>
-                            <div class="table-container">{sens_html}</div>
-                        </div>
-                    </div>
-                """)
-            except Exception as e:
-                content_parts.append(f"<p>Error displaying row-set sensitivity: {str(e)}</p>")
-
-        # Chi-squared test results
-        if self.analysis.results.sc_chi2_intervariable_matrix is not None:
-            try:
-                chi2_table_html = (
-                    self.analysis.results.sc_chi2_intervariable_matrix.to_pandas().to_html(
-                        index=False,
-                        table_id=None,
-                        classes="table",
-                        escape=False,
-                        float_format="%.4g",
-                    )
-                )
-                content_parts.append(f"""
-
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>🧮 Chi-squared Test Results</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="table-container">
-                                {chi2_table_html}
-                            </div>
-                        </div>
-                    </div>
-                """)
-            except Exception as e:
-                content_parts.append(f"<p>Error displaying chi-squared results: {str(e)}</p>")
-
-        # Cross-correlation plots
-        if self.analysis.results.plots.sc_lag_scatter_plot:
-            plots_html = ""
-            for (
-                pair_key,
-                plot_fig,
-            ) in self.analysis.results.plots.sc_lag_scatter_plot.items():
-                try:
-                    fig_html = fig_to_html(plot_fig)
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>{pair_key.replace("_vs_", " vs ").title()}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {fig_html}
-                            </div>
-                        </div>
-                    """
-                except Exception as e:
-                    plots_html += f"<p>Error loading plot for {pair_key}: {str(e)}</p>"
-
-            if plots_html:
-                content_parts.append(f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📈 Symmetric Cross-Correlation Plots</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            {plots_html}
-                        </div>
-                    </div>
-                """)
-
-        if not content_parts:
-            return self._generate_empty_section(
-                "🔄 Symmetric Correlation",
-                "No symmetric correlation analysis available",
+            body += "<h3>Row-set sensitivity (occasions vs. all rows)</h3>"
+            body += (
+                '<p class="note">The co-imperfection is computed on occasions only (rows with '
+                "at least one observed value). That removes exactly the rows where all "
+                "variables are missing together, so phi can come out too small, even negative "
+                "for variables that are missing independently. On every row, artificial "
+                "all-null rows of an upsampled grid make phi too large instead. If phi differs "
+                "clearly between the two columns, the row choice drives the result for that "
+                'pair: check how the data was recorded (see "Diagnosing block missingness" '
+                "in the README) before interpreting it.</p>"
             )
-
-        content = "".join(content_parts)
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">🔄 Symmetric Correlation</h2>
-                <span class="chevron">▼</span>
-            </div>
-
-            <div class="section-content">
-                {content}
-            </div>
-        </section>
-        """
-
-    def _generate_asymmetric_correlation_section(self) -> str:
-        """Generates the asymmetric correlation section."""
-        content_parts = []
-
-        # Statistical comparison results
-        if self.analysis.results.ac_asymmetric_statistical_results:
-            stats_content = ""
-            for (
-                pair_key,
-                stats_result,
-            ) in self.analysis.results.ac_asymmetric_statistical_results.items():
-                try:
-                    if isinstance(stats_result, dict):
-                        correlation = stats_result.get("correlation", "N/A")
-                        cluster_p = stats_result.get("mann_whitney_u", {}).get(
-                            "p_val_cluster", "N/A"
-                        )
-                        missing_mean = stats_result.get("stats_when_missing", {}).get("mean", "N/A")
-                        observed_mean = stats_result.get("stats_when_present", {}).get(
-                            "mean", "N/A"
-                        )
-
-                        # Safe formatting function for asymmetric stats
-                        def safe_format_value(value, decimals=3):
-                            try:
-                                if value is None:
-                                    return "N/A"
-                                if hasattr(value, "item"):  # numpy scalar
-                                    value = value.item()
-                                if isinstance(value, (int, float)) and not (
-                                    value != value
-                                ):  # Check for NaN
-                                    return f"{value:.{decimals}f}"
-                                else:
-                                    return str(value) if value is not None else "N/A"
-                            except Exception:
-                                return "N/A"
-
-                        stats_content += f"""
-                            <div class="card">
-                                <h4>{pair_key.replace("_", " ").title()}</h4>
-                                <div class="metric">
-                                    <div class="metric-value">{safe_format_value(correlation, 4)}</div>
-                                    <div class="metric-label">Correlation (lag=0)</div>
-                                </div>
-                                <div class="metric">
-                                    <div class="metric-value">{safe_format_value(cluster_p, 4)}</div>
-                                    <div class="metric-label">Cluster-robust p-value (per case)</div>
-                                </div>
-                                <div class="metric">
-                                    <div class="metric-value">{safe_format_value(missing_mean, 3)}</div>
-                                    <div class="metric-label">Mean (Missing)</div>
-                                </div>
-                                <div class="metric">
-                                    <div class="metric-value">{safe_format_value(observed_mean, 3)}</div>
-                                    <div class="metric-label">Mean (Observed)</div>
-                                </div>
-                            </div>
-                        """
-                except Exception as e:
-                    stats_content += f"<p>Error displaying stats for {pair_key}: {str(e)}</p>"
-
-            if len(stats_content) > 0:
-                content_parts.append(f"""
-                    <div class="info">
-                        <strong>What this shows:</strong>
-                        <p>Asymmetric correlation asks whether the observed values of variable A change depending on whether variable B is imperfect. Here the relationship is not symmetric because A and B play different roles.</p>
-                        <ul>
-                            <li>Mann–Whitney U tests compare observed values when the other variable is missing versus when it is observed. They treat every row as independent, so with repeated measurements per case their p-values are far too small; use the cluster-robust p-value, which accounts for rows of the same case belonging together.</li>
-                            <li>Histograms and boxplots illustrate differences between the two groups.</li>
-                            <li>Scatter plots show lagged (lag={self.analysis.ac_max_lag}) asymmetric correlations, capturing how observed values shift around imperfect timestamps.
-                             <ul>
-                                <li> Negative lags indicate that missingness in indicated_col leads changes in observation_col values.</li>
-                                <li>Positive lags indicate that observation_col values precede missingness in indicated_col.</li>
-                             </ul>
-                            </li>
-                        </ul>
-                    </div>
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📊 Asymmetric Statistical Comparison</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            <div class="grid">
-                                {stats_content}
-                            </div>
-                        </div>
-                    </div>
-                """)
-
-        # Distribution plots (histograms and boxplots)
-        if (
-            self.analysis.results.plots.ac_multi_histogram
-            or self.analysis.results.plots.ac_multi_boxplot
-        ):
-            plots_html = ""
-            all_pairs = set()
-            if self.analysis.results.plots.ac_multi_histogram:
-                all_pairs.update(self.analysis.results.plots.ac_multi_histogram.keys())
-            if self.analysis.results.plots.ac_multi_boxplot:
-                all_pairs.update(self.analysis.results.plots.ac_multi_boxplot.keys())
-
-            for pair_key in all_pairs:
-                pair_plots = []
-
-                if pair_key in self.analysis.results.plots.ac_multi_histogram:
-                    try:
-                        fig_html = fig_to_html(
-                            self.analysis.results.plots.ac_multi_histogram[pair_key]
-                        )
-                        pair_plots.append(fig_html)
-                    except Exception as e:
-                        pair_plots.append(f"<p>Error loading histogram: {str(e)}</p>")
-
-                if pair_key in self.analysis.results.plots.ac_multi_boxplot:
-                    try:
-                        fig_html = fig_to_html(
-                            self.analysis.results.plots.ac_multi_boxplot[pair_key]
-                        )
-                        pair_plots.append(fig_html)
-                    except Exception as e:
-                        pair_plots.append(f"<p>Error loading boxplot: {str(e)}</p>")
-
-                if pair_plots:
-                    plots_content = "".join(pair_plots)
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>Distribution Analysis: {pair_key.replace("_", " ").title()}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {plots_content}
-                            </div>
-                        </div>
-                    """
-
-            if plots_html:
-                content_parts.append(f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📈 Distribution Comparison Plots</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            {plots_html}
-                        </div>
-                    </div>
-                """)
-
-        # Lagged cross-correlation plots
-        if self.analysis.results.plots.ac_lag_scatter_plot:
-            plots_html = ""
-            for (
-                pair_key,
-                plot_fig,
-            ) in self.analysis.results.plots.ac_lag_scatter_plot.items():
-                try:
-                    fig_html = fig_to_html(plot_fig)
-                    plots_html += f"""
-                        <div class="plot-section">
-                            <div class="plot-header" onclick="togglePlot(this)">
-                                <h4>Lagged Correlation: {pair_key.replace("_", " ").title()}</h4>
-                                <span class="plot-chevron">▼</span>
-                            </div>
-                            <div class="plot-container collapsible-plot">
-                                {fig_html}
-                            </div>
-                        </div>
-                    """
-                except Exception as e:
-                    plots_html += (
-                        f"<p>Error loading lagged correlation plot for {pair_key}: {str(e)}</p>"
-                    )
-
-            if plots_html:
-                content_parts.append(f"""
-                    <div class="subsection">
-                        <div class="subsection-header">
-                            <h3>📈 Asymmetric Lagged Cross-Correlation</h3>
-                            <span class="subsection-chevron">▼</span>
-                        </div>
-                        <div class="subsection-content">
-                            {plots_html}
-                        </div>
-                    </div>
-                """)
-
-        if not content_parts:
-            return self._generate_empty_section(
-                "⚖️ Asymmetric Correlation",
-                "No asymmetric correlation analysis available",
+            body += pandas_to_html_table(sens.to_pandas(), index=False)
+        if results.sc_chi2_intervariable_matrix is not None:
+            body += "<h3>Chi-squared tests of independence</h3>"
+            body += (
+                '<p class="note">Cramér\'s V: 0.1 weak, 0.3 moderate, 0.5 strong, 1.0 perfect '
+                "association.</p>"
             )
+            body += pandas_to_html_table(
+                results.sc_chi2_intervariable_matrix.to_pandas(), index=False
+            )
+        if plots.sc_lag_scatter_plot:
+            body += "<h3>Lagged cross-correlation</h3>"
+            body += (
+                f'<p class="note">Lags up to {self.analysis.sc_max_lag}. If A leads B by 2 '
+                "time points, the cross-correlation at lag −2 is positive: when A is missing, "
+                "B is likely missing 2 time points later.</p>"
+            )
+            body += render_plots(
+                [
+                    (_pair_title(pair), fig_to_html(fig))
+                    for pair, fig in plots.sc_lag_scatter_plot.items()
+                ]
+            )
+        return render_section(
+            "symmetric-correlation",
+            title,
+            body or not_computed("symmetric_correlation"),
+            label="exploratory",
+            description=description,
+        )
 
-        content = "".join(content_parts)
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">⚖️ Asymmetric Correlation</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                {content}
-            </div>
-        </section>
-        """
+    def _asymmetric_correlation_section(self) -> str:
+        results = self.analysis.results
+        title = "Asymmetric correlation"
+        description = (
+            "Whether the observed values of variable A change depending on whether variable "
+            "B is imperfect; A and B play different roles."
+        )
+        body = ""
+        stats = results.ac_asymmetric_statistical_results
+        if stats:
+            rows = []
+            for pair, result in stats.items():
+                if not isinstance(result, dict):
+                    continue
+                rows.append(
+                    {
+                        "Pair": _pair_title(pair),
+                        "Correlation (lag 0)": result.get("correlation"),
+                        "Cluster-robust p": format_p(
+                            result.get("mann_whitney_u", {}).get("p_val_cluster")
+                        ),
+                        "Mean (missing)": result.get("stats_when_missing", {}).get("mean"),
+                        "Mean (observed)": result.get("stats_when_present", {}).get("mean"),
+                    }
+                )
+            if rows:
+                body += (
+                    f"<h3>Conditional comparison {render_label('case-robust')}</h3>"
+                    '<p class="note">Mann–Whitney U compares observed values when the other '
+                    "variable is missing with those when it is observed. Plain p-values treat "
+                    "every row as independent and are far too small; use the cluster-robust "
+                    "p-value, which accounts for rows of the same case belonging together.</p>"
+                )
+                body += dataframe_to_html_table(pl.DataFrame(rows, strict=False), title)
+        plots = results.plots
+        pairs = sorted({*plots.ac_multi_histogram, *plots.ac_multi_boxplot})
+        if pairs:
+            body += "<h3>Distribution comparison</h3>"
+            body += render_plots(
+                [
+                    (
+                        _pair_title(pair),
+                        fig_to_html(plots.ac_multi_histogram.get(pair))
+                        + fig_to_html(plots.ac_multi_boxplot.get(pair)),
+                    )
+                    for pair in pairs
+                ]
+            )
+        if plots.ac_lag_scatter_plot:
+            body += "<h3>Lagged cross-correlation</h3>"
+            body += (
+                f'<p class="note">Lags up to {self.analysis.ac_max_lag}. Negative lags: '
+                "missingness in the indicated column leads changes in the observed column; "
+                "positive lags: observed values precede the missingness.</p>"
+            )
+            body += render_plots(
+                [
+                    (_pair_title(pair), fig_to_html(fig))
+                    for pair, fig in plots.ac_lag_scatter_plot.items()
+                ]
+            )
+        return render_section(
+            "asymmetric-correlation",
+            title,
+            body or not_computed("asymmetric_correlation"),
+            label="exploratory",
+            description=description,
+        )
 
-    def _generate_empty_section(self, title: str, message: str) -> str:
-        """Generates an empty section with a warning message."""
-        return f"""
-        <section class="section">
-            <div class="section-header">
-                <h2 class="section-title">{title}</h2>
-                <span class="chevron">▼</span>
-            </div>
-            <div class="section-content">
-                <div class="warning">
-                    <p>{message}</p>
-                </div>
-            </div>
-        </section>
-        """
+
+def _plain(value) -> str:
+    """Table cell text of a test result value, which may be a numpy scalar."""
+    if hasattr(value, "item"):
+        value = value.item()
+    return f"{value:.4g}" if isinstance(value, float) else str(value)

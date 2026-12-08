@@ -1124,9 +1124,13 @@ class Imperfekt:
         """
         Generates HTML reports for the analysis results.
         """
-        self.preliminary.generate_html_report(title=addition_to_title)
-        self.intravariable.generate_html_report(title=addition_to_title)
-        self.intervariable.generate_html_report(title=addition_to_title)
+        aspects = [self.preliminary, self.irregularity, self.intravariable, self.intervariable]
+        aspect_links = {
+            type(aspect).__name__: f"../{aspect.ASPECT}/{aspect.ASPECT}_report.html"
+            for aspect in aspects
+        }
+        for aspect in aspects:
+            aspect.generate_html_report(title=addition_to_title, aspect_links=aspect_links)
         pretty_printing.rich_info("HTML reports generated.")
 
     def _generate_clock_no_col(self):
