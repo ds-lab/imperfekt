@@ -5,6 +5,7 @@ import math
 from datetime import datetime
 
 import matplotlib
+import pandas as pd
 import plotly.graph_objects as go
 import plotly.offline
 import polars as pl
@@ -54,8 +55,23 @@ def dataframe_to_html_table(df: pl.DataFrame, title: str = "") -> str:
 
 def pandas_to_html_table(pdf, index: bool = True) -> str:
     """Converts a pandas DataFrame to an HTML table inside a scrollable wrapper."""
-    table = pdf.to_html(index=index, border=0, float_format="%.4g")
-    return f'<div class="table-wrap">{table}</div>'
+    numeric = [pd.api.types.is_numeric_dtype(dt) for dt in pdf.dtypes]
+    head = "<th></th>" if index else ""
+    for col, is_num in zip(pdf.columns, numeric):
+        name = html.escape(" / ".join(map(str, col)) if isinstance(col, tuple) else str(col))
+        head += f'<th class="num">{name}</th>' if is_num else f"<th>{name}</th>"
+    out = f'<div class="table-wrap"><table border="0"><thead><tr>{head}</tr></thead><tbody>'
+    for idx, row in zip(pdf.index, pdf.itertuples(index=False)):
+        out += "<tr>"
+        if index:
+            label = " / ".join(map(str, idx)) if isinstance(idx, tuple) else str(idx)
+            out += f"<th>{html.escape(label)}</th>"
+        for val, is_num in zip(row, numeric):
+            text = "NaN" if pd.isna(val) else f"{val:.4g}" if isinstance(val, float) else str(val)
+            text = html.escape(text)
+            out += f'<td class="num">{text}</td>' if is_num else f"<td>{text}</td>"
+        out += "</tr>"
+    return out + "</tbody></table></div>"
 
 
 def format_p(p) -> str:

@@ -491,7 +491,7 @@ analysis.asymmetric_lagged_cross_correlation(max_lag=10)
 
 # Generate HTML report
 analysis.generate_html_report(
-    report_path="intervariable_report.html", title="Intervariable Imperfection Analysis"
+    report_path="intervariable_report.html"
 )
 ```
 

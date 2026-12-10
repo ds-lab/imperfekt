@@ -54,10 +54,9 @@ def case_metrics(
         df (pl.DataFrame): Frame of observed values.
         cols (list[str]): Variables to summarize. Non-numeric ones are skipped.
         id_col (str): Case identifier column.
-        clock_col (str): Timestamp column, used as the time axis for value_slope
-            when it is temporal, and to order value_first.
-        clock_no_col (str): Fallback time axis for value_slope when clock_col is not
-            temporal; value_slope is then per observation and slope_time_unit is ignored.
+        clock_col (str): Timestamp column (Datetime/Date, or numeric seconds), used as the
+            time axis for value_slope and to order value_first.
+        clock_no_col (str): Integer time-ordering column.
         min_obs_spread (int): Minimum observations for value_iqr.
         min_obs_slope (int): Minimum observations for value_slope.
         slope_time_unit (str): Time unit of value_slope — "second", "minute", "half-hour", "hour"
@@ -91,15 +90,13 @@ def case_metrics(
 
     df = df.sort([id_col, clock_col])
 
-    # Time axis for the slope: seconds when the clock is temporal, observation index
-    # otherwise. time_scale converts the per-second slope into the requested unit; with
-    # an index axis there is no duration to convert, so the rate is per observation.
+    # Time axis for the slope in seconds: a temporal clock is converted, a numeric clock is
+    # taken as seconds already. time_scale converts the per-second slope into the requested unit.
     if df[clock_col].dtype in (pl.Datetime, pl.Date):
         time_expr = pl.col(clock_col).cast(pl.Datetime).dt.timestamp("ms").cast(pl.Float64) / 1000.0
-        time_scale = SLOPE_TIME_UNITS[slope_time_unit]
     else:
-        time_expr = pl.col(clock_no_col).cast(pl.Float64)
-        time_scale = 1.0
+        time_expr = pl.col(clock_col).cast(pl.Float64)
+    time_scale = SLOPE_TIME_UNITS[slope_time_unit]
 
     frames = []
     for c in numeric_cols:

@@ -83,6 +83,8 @@ Intravariable
     └── plots: IntravariablePlots
 ```
 
+`gap_statistics`, `gap_returns`, `windowed_significance` and `date_time_statistics` need a Datetime clock; the other methods also accept a numeric clock in seconds.
+
 ---
 
 ## Analysis Methods
@@ -431,7 +433,7 @@ analysis.run(
 
 # Generate HTML report
 analysis.generate_html_report(
-    report_path="intravariable_report.html", title="Intravariable Imperfection Analysis"
+    report_path="intravariable_report.html"
 )
 ```
 

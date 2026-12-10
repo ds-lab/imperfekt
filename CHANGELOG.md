@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.1
+
+### Fixed
+
+- The Kruskal-Wallis test in `gap_returns` uses `alpha` to decide on post-hoc tests (before: a
+  fixed 0.05).
+- `imperfekt.case_metrics` accepts a numeric clock in seconds, as `Irregularity` already does
+  (before: `SchemaError`).
+- `Intravariable.gap_statistics`, `gap_returns`, `windowed_significance` and
+  `date_time_statistics` raise a clear `TypeError` for a non-Datetime clock.
+- HTML reports: numeric columns of pandas tables are right-aligned.
+
+### Changed
+
+- `value_slope` with a numeric clock uses the clock as seconds and honours `slope_time_unit`
+  (before: per observation via `clock_no`), so it matches the result for a Datetime clock.
+
 ## 1.1.0
 
 ### Removed

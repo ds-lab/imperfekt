@@ -230,6 +230,14 @@ class Intravariable(Aspect):
 
         return self
 
+    def _require_datetime_clock(self, method: str) -> None:
+        dtype = self.df.schema[self.clock_col]
+        if not (dtype == pl.Datetime or dtype == pl.Date):
+            raise TypeError(
+                f"Intravariable.{method}() needs a Datetime clock; "
+                f"column '{self.clock_col}' is {dtype}."
+            )
+
     def gap_statistics(self, save_results: bool = True):
         """Analyzes gaps and observation lengths.
 
@@ -240,6 +248,7 @@ class Intravariable(Aspect):
             self: Returns the instance of Intravariable for method chaining. Updates the following attributes:
                 results.gs_gaps_observation_runs (pl.DataFrame): DataFrame containing gaps and observation lengths.
         """
+        self._require_datetime_clock("gap_statistics")
         # Get gap and observation runs (and lengths) for each column, shape: (id_col, variable, count_clock_no, time_length, run_start_clock, run_end_clock)
         self.results.gs_gaps_observation_runs = gap_statistics.analyze_gap_lengths(
             mask_df=self.mask,
@@ -286,6 +295,7 @@ class Intravariable(Aspect):
         Returns:
             self: Returns the instance of Intravariable for method chaining.
         """
+        self._require_datetime_clock("gap_returns")
         # Get the return value for each gap and column, shape: same as gs_gaps_observation_runs + return_value, return_time, clock_no of return
         self.results.gr_gap_returns = gap_statistics.extract_gap_return_values(
             df=self.df,
@@ -318,6 +328,7 @@ class Intravariable(Aspect):
                 renderer=self.renderer,
                 save_path=self._path(new_path_level_name),
                 save_results=save_results,
+                alpha=self.alpha,
             )
             self.results.gr_gap_kruskal[c] = kw_result
 
@@ -454,6 +465,7 @@ class Intravariable(Aspect):
         Returns:
             self: Returns the instance of Intravariable for method chaining.
         """
+        self._require_datetime_clock("windowed_significance")
         self.ws_window_size = window_size
         self.ws_window_location = window_location
         new_path_level_name = "windowed_significance"
@@ -558,6 +570,7 @@ class Intravariable(Aspect):
         Returns:
             self: Returns the instance of Intravariable for method chaining.
         """
+        self._require_datetime_clock("date_time_statistics")
         new_path_level_name = "date_time_statistics"
         if self.save_path and save_results:
             path = self.save_path / new_path_level_name
@@ -657,9 +670,7 @@ class Intravariable(Aspect):
             *self.CASE_METRIC_COLS,
             *(sorted(case_metrics_module.EXTENDED_METRICS) if extended else []),
         ]
-        self._store_case_metrics(
-            base.select([self.id_col, "variable", *selected]), save_results
-        )
+        self._store_case_metrics(base.select([self.id_col, "variable", *selected]), save_results)
         return self
 
     def run(

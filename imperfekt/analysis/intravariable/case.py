@@ -49,7 +49,7 @@ def case_metrics(
             [id_col, clock_col, clock_no_col, *cols].
         cols (list[str]): Variables to analyze.
         id_col (str): Case identifier column.
-        clock_col (str): Timestamp column (datetime).
+        clock_col (str): Timestamp column (Datetime/Date, or numeric seconds).
         clock_no_col (str): Integer time-ordering column.
         bin_resolution_seconds (float): Bin width for entropy/adherence computation.
         adherence_tolerance (float): Fractional tolerance around the dominant gap length.
@@ -69,8 +69,15 @@ def case_metrics(
     )
 
     # Position of a row on the case's [0, 1] timeline; identical for every variable.
-    span = (pl.col(clock_col).max() - pl.col(clock_col).min()).dt.total_seconds()
-    position = (pl.col(clock_col) - pl.col(clock_col).min()).dt.total_seconds() / span
+    # Datetime/Date clocks give seconds via .dt.total_seconds(); numeric clocks are seconds.
+    dtype = mask.schema[clock_col]
+    temporal = dtype == pl.Datetime or dtype == pl.Date or dtype == pl.Duration
+
+    def seconds(diff: pl.Expr) -> pl.Expr:
+        return diff.dt.total_seconds() if temporal else diff.cast(pl.Float64)
+
+    span = seconds(pl.col(clock_col).max() - pl.col(clock_col).min())
+    position = seconds(pl.col(clock_col) - pl.col(clock_col).min()) / span
     burden = long.group_by(keys).agg(
         (pl.col("_imperfect").mean() * 100).alias("indicated_pct"),
         pl.when(span > 0)

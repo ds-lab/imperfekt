@@ -271,3 +271,25 @@ def test_report_without_analysis_shows_placeholders(cls, tmp_path):
     tiles = kpis(parse(path))
     assert len(tiles) == 4
     assert any(value == "–" for _, value, _ in tiles)
+
+
+@pytest.mark.parametrize("index", [True, False])
+def test_pandas_to_html_table_marks_numeric_column_with_num_class(index):
+    import pandas as pd
+
+    from imperfekt.analysis.utils.html_reporting_helpers import pandas_to_html_table
+
+    pdf = pd.DataFrame({"name": ["a", "b"], "value": [1.5, 2.5]})
+    root = _Parser()
+    root.feed(pandas_to_html_table(pdf, index=index))
+    table = root.root
+    ths = {th.text().strip(): th for th in table.find_all("th")}
+    assert "num" in ths["value"].classes
+    assert "num" not in ths["name"].classes
+
+    for row in table.find_all("tr"):
+        tds = row.find_all("td")
+        if not tds:
+            continue
+        assert "num" not in tds[-2].classes
+        assert "num" in tds[-1].classes

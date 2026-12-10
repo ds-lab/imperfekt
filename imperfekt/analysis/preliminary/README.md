@@ -278,9 +278,8 @@ For a case with observed values $v_1, \dots, v_n$ at times $t_1 \le \dots \le t_
 | `value_first` | $v_1$ | variable's own | $n \ge 1$ |
 
 
-The time axis is seconds from `clock_col`, converted to the unit given by `slope_time_unit`. When
-`clock_col` is not temporal the `clock_no_col` index is used instead and the rate is per
-observation, with `slope_time_unit` ignored.
+The time axis is seconds from `clock_col` (a Datetime/Date clock, or a numeric clock in seconds),
+converted to the unit given by `slope_time_unit`.
 
 #### Parameters
 
@@ -355,7 +354,7 @@ print(preliminary.results.cm_case_metrics)  # one row per (case, variable)
 
 # Generate HTML report
 preliminary.generate_html_report(
-    report_path="preliminary_report.html", title="Preliminary Analysis Report"
+    report_path="preliminary_report.html"
 )
 ```
 

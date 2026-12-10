@@ -23,8 +23,12 @@ def perform_statistical_analysis(
     save_path: str | Path | None = None,
     save_results: bool = False,
     analyzed_col: str | None = None,
+    alpha: float = 0.05,
 ):
-    """Helper function to perform statistical analysis for a given column."""
+    """Helper function to perform statistical analysis for a given column.
+
+    alpha: significance level of the Kruskal-Wallis test above which no post-hoc tests run.
+    """
     # Prepare data for the test: a list of arrays, one for each diagnosis group
     groups = [
         group_df[c].dropna().values
@@ -56,7 +60,7 @@ def perform_statistical_analysis(
                 )
 
         # If the result is significant, perform the post-hoc tests
-        if p_value < 0.05:
+        if p_value < alpha:
             pval_heatmap_fig, es_heatmap_fig = _perform_posthoc_tests(
                 analysis_pd,
                 c,
@@ -182,7 +186,7 @@ def _perform_posthoc_tests(
     else:
         raise ValueError(f"Unsupported post-hoc method: {posthoc_method}. Use 'dunn' or 'dscf'.")
 
-    # A value < 0.05 in the table means the two groups are significantly different
+    # A value < alpha in the table means the two groups are significantly different
     if renderer:
         print(f"\n{posthoc_method.upper()} Test Results (p-values):")
         print(posthoc_results.round(5))

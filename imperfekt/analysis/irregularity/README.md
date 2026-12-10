@@ -246,7 +246,7 @@ analysis.case_metrics().interval_statistics().burstiness()  # burstiness only on
 analysis.generate_html_report()
 
 # Strata: fit on a training cohort, apply the thresholds to a held-out one
-# (imperfekt.case_metrics needs a Datetime clock; Irregularity itself also accepts numeric seconds)
+# (both Irregularity and imperfekt.case_metrics accept a Datetime clock or numeric seconds)
 import imperfekt
 from imperfekt import datasets
 

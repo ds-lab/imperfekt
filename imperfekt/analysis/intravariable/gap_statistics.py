@@ -62,8 +62,9 @@ def analyze_gap_lengths(
     # Remove null fields (first observation)
     result = result.filter(pl.col("time_length").is_not_null())
 
-    # Convert time lengths to seconds
-    result = result.with_columns(pl.col("time_length").dt.total_seconds())
+    # Convert time lengths to seconds (numeric clocks are already seconds)
+    if result.schema["time_length"] == pl.Duration:
+        result = result.with_columns(pl.col("time_length").dt.total_seconds())
 
     # Replace time_length 0 with None
     result = result.with_columns(
@@ -203,6 +204,7 @@ def gap_returns(
     renderer: str | None = "browser",
     save_path: str | Path | None = None,
     save_results: bool = True,
+    alpha: float = 0.05,
 ) -> tuple:
     """
     Analyze the pattern mixture of gaps in a time series DataFrame.
@@ -213,6 +215,7 @@ def gap_returns(
         col (str): Column name for the gap and return value to analyze. If None, an error will be raised.
         bins (list): List of bin edges for categorizing gap lengths. If None, 0.125 quantiles will be used as bins.
         renderer (str): Renderer for visualizations, default is "browser".
+        alpha (float): Significance level of the Kruskal-Wallis test that decides on post-hoc tests.
 
     Exploratory: rows of the same case are treated as independent, so p-values are too small with repeated measurements per case.
 
@@ -272,6 +275,7 @@ def gap_returns(
         save_path=save_path,
         save_results=save_results,
         analyzed_col=col,
+        alpha=alpha,
     )
 
     summary_df = (
