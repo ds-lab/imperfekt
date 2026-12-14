@@ -290,11 +290,6 @@ def _compare_frames(
                 rows.append(row)
                 continue
 
-            # Direction by median, which is meaningful for every group count.
-            medians = {g: float(np.median(v)) for g, v in samples.items()}
-            row["group_high"] = max(medians, key=lambda g: medians[g])
-            row["group_low"] = min(medians, key=lambda g: medians[g])
-
             if n_groups == 2:
                 g1, g2 = group_labels
                 x, y = samples[g1], samples[g2]
@@ -318,8 +313,10 @@ def _compare_frames(
                 # Cliff's delta is signed relative to the first (alphabetical) group.
                 delta = row["effect_size"]
                 if delta > 0:
+                    row["group_high"], row["group_low"] = g1, g2
                     row["direction"] = f"higher in {g1}"
                 elif delta < 0:
+                    row["group_high"], row["group_low"] = g2, g1
                     row["direction"] = f"higher in {g2}"
                 else:
                     row["direction"] = "no difference"
@@ -345,7 +342,15 @@ def _compare_frames(
                         f"Bootstrap CI unavailable for {aspect}/{facet_value}/{metric} "
                         "(a resample had no variance); reporting the point estimate only."
                     )
-                row["direction"] = f"{row['group_high']} > {row['group_low']}"
+                # Direction by median; with all medians equal there is no high or low group.
+                medians = {g: float(np.median(v)) for g, v in samples.items()}
+                high = max(medians, key=lambda g: medians[g])
+                low = min(medians, key=lambda g: medians[g])
+                if medians[high] == medians[low]:
+                    row["direction"] = "equal medians"
+                else:
+                    row["group_high"], row["group_low"] = high, low
+                    row["direction"] = f"{high} > {low}"
 
             rows.append(row)
 

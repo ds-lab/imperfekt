@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1
+
+### Fixed
+
+- `compare_groups` named the same group as `group_high` and `group_low` when the medians were
+  tied. For two groups both now follow the sign of Cliff's delta, like `direction`, and stay
+  empty when delta is 0. For more groups they stay empty when all medians are equal, and
+  `direction` reads "equal medians".
+
 ## 1.2.0
 
 ### Added

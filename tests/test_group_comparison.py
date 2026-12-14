@@ -236,3 +236,59 @@ def test_run_grouped_analysis_passes_include_levels_on(df):
     )
 
     assert _level_metrics() <= set(imp.group_comparison_results["metric"])
+
+
+def _breadth_case_long(
+    values_by_group: dict[str, list[float]],
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """A minimal intervariable case-metric table with one metric, and its group table."""
+    rows, group_rows = [], []
+    for group, values in values_by_group.items():
+        for i, value in enumerate(values):
+            case_id = f"{group}_{i}"
+            rows.append(
+                {
+                    "id": case_id,
+                    "aspect": "intervariable",
+                    "variable": None,
+                    "metric": "breadth",
+                    "value": float(value),
+                }
+            )
+            group_rows.append({"id": case_id, "group": group})
+    return pl.DataFrame(rows), pl.DataFrame(group_rows)
+
+
+def test_two_groups_with_equal_medians_name_the_high_group_by_cliffs_delta():
+    # Both medians are 1, but "died" is stochastically higher (delta < 0).
+    case_long, groups = _breadth_case_long({"alive": [0, 0, 1, 1, 1], "died": [1, 1, 1, 2, 2]})
+    _, results, _ = compare_groups(case_long, groups, n_bootstrap=N_BOOTSTRAP)
+    row = results.row(0, named=True)
+
+    assert row["effect_size"] < 0
+    assert row["direction"] == "higher in died"
+    assert row["group_high"] == "died"
+    assert row["group_low"] == "alive"
+
+
+def test_two_groups_without_difference_have_no_high_or_low_group():
+    case_long, groups = _breadth_case_long({"alive": [0, 1, 2], "died": [0, 1, 2]})
+    _, results, _ = compare_groups(case_long, groups, n_bootstrap=N_BOOTSTRAP)
+    row = results.row(0, named=True)
+
+    assert row["effect_size"] == 0
+    assert row["direction"] == "no difference"
+    assert row["group_high"] is None
+    assert row["group_low"] is None
+
+
+def test_more_groups_with_all_medians_equal_have_no_high_or_low_group():
+    case_long, groups = _breadth_case_long(
+        {"a": [0, 1, 1, 1, 2], "b": [1, 1, 1, 2, 2], "c": [0, 0, 1, 1, 1]}
+    )
+    _, results, _ = compare_groups(case_long, groups, n_bootstrap=N_BOOTSTRAP)
+    row = results.row(0, named=True)
+
+    assert row["direction"] == "equal medians"
+    assert row["group_high"] is None
+    assert row["group_low"] is None
