@@ -197,7 +197,7 @@ is rank-based:
 
 | Groups | Omnibus test | Effect size | Direction |
 |--------|--------------|-------------|-----------|
-| 2 | Mann–Whitney U | Cliff's $\delta$ + bootstrap CI | Hodges–Lehmann median difference + distribution-free CI |
+| 2 | Mann–Whitney U | Cliff's $\delta$ + analytic CI (Cliff 1993) | Hodges–Lehmann median difference + distribution-free CI |
 | > 2 | Kruskal–Wallis | $\eta^2_H$ + bootstrap CI | group with the highest median, then DSCF pairwise post-hoc |
 
 Three deliberate choices:

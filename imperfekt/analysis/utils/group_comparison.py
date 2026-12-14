@@ -209,9 +209,9 @@ def _compare_frames(
     """
     Omnibus test of every metric across groups.
 
-    Two groups   -> Mann-Whitney U; effect size is Cliff's delta with a bootstrap CI,
-                    plus the Hodges-Lehmann median difference and its distribution-free
-                    CI, which express the direction in the metric's own units.
+    Two groups   -> Mann-Whitney U; effect size is Cliff's delta with an analytic CI
+                    (Cliff 1993), plus the Hodges-Lehmann median difference and its
+                    distribution-free CI, which express the direction in the metric's own units.
     k > 2 groups -> Kruskal-Wallis; effect size is eta-squared (H-based) with a
                     bootstrap CI. Pairwise detail comes from posthoc_pairwise(), which
                     the caller runs only for metrics surviving FDR correction.
@@ -365,8 +365,8 @@ def posthoc_pairwise(
 
     Uses the Dwass-Steel-Critchlow-Fligner test, which controls the family-wise error
     rate across the pairwise comparisons directly rather than adjusting Dunn's
-    rank-sum tests after the fact. Each pair also gets a Cliff's delta with a
-    bootstrap CI, since DSCF returns only p-values.
+    rank-sum tests after the fact. Each pair also gets a Cliff's delta with an
+    analytic CI (Cliff 1993), since DSCF returns only p-values.
 
     Run this only for metrics whose Kruskal-Wallis omnibus survived FDR correction —
     unconditional post-hoc testing inflates the error rate the omnibus was there to
