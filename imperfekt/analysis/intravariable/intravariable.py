@@ -789,21 +789,21 @@ if __name__ == "__main__":
 
     from datetime import datetime
 
-    base_A = datetime(2023, 1, 1, 8, 0, 0)
-    base_B = datetime(2023, 1, 2, 8, 0, 0)
-    times_A = [base_A + timedelta(seconds=60 * i) for i in range(10)]
-    times_B = [base_B + timedelta(seconds=60 * i) for i in range(10)]
+    base_a = datetime(2023, 1, 1, 8, 0, 0)
+    base_b = datetime(2023, 1, 2, 8, 0, 0)
+    times_a = [base_a + timedelta(seconds=60 * i) for i in range(10)]
+    times_b = [base_b + timedelta(seconds=60 * i) for i in range(10)]
 
     # hr: None at A[2,3,7] and B[1,5,6]
-    hr_A = [70.0, 72.0, None, None, 68.0, 74.0, 71.0, None, 69.0, 73.0]
-    hr_B = [65.0, None, 66.0, 67.0, 64.0, None, None, 63.0, 68.0, 65.0]
+    hr_a = [70.0, 72.0, None, None, 68.0, 74.0, 71.0, None, 69.0, 73.0]
+    hr_b = [65.0, None, 66.0, 67.0, 64.0, None, None, 63.0, 68.0, 65.0]
 
     # bp: None at A[5] and B[8]
-    bp_A = [120.0, 118.0, 122.0, 119.0, 121.0, None, 117.0, 123.0, 120.0, 119.0]
-    bp_B = [115.0, 116.0, 114.0, 117.0, 115.0, 118.0, 116.0, 119.0, None, 114.0]
+    bp_a = [120.0, 118.0, 122.0, 119.0, 121.0, None, 117.0, 123.0, 120.0, 119.0]
+    bp_b = [115.0, 116.0, 114.0, 117.0, 115.0, 118.0, 116.0, 119.0, None, 114.0]
 
-    rows = [("A", times_A[i], hr_A[i], bp_A[i], i) for i in range(10)] + [
-        ("B", times_B[i], hr_B[i], bp_B[i], i) for i in range(10)
+    rows = [("A", times_a[i], hr_a[i], bp_a[i], i) for i in range(10)] + [
+        ("B", times_b[i], hr_b[i], bp_b[i], i) for i in range(10)
     ]
 
     df = pl.DataFrame(
