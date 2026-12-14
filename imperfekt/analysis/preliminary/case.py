@@ -14,6 +14,7 @@ SLOPE_TIME_UNITS = {
 }
 
 CASE_VALUE_METRIC_COLS = [
+    "value_n",
     "value_mean",
     "value_min",
     "value_max",
@@ -37,6 +38,7 @@ def case_metrics(
     Compute per-case, per-variable summary measures of the *observed values*.
 
     Metrics computed per (id, variable), over observed (non-null) values only:
+        value_n     : number of observed values (measurements); 0 when there are none
         value_mean  : arithmetic mean
         value_min   : smallest observed value
         value_max   : largest observed value
@@ -46,8 +48,8 @@ def case_metrics(
                       own units per slope_time_unit (default: per hour).
         value_first : first observed value in clock order (baseline / initial reading)
 
-    A case with no observed values of a variable yields an all-null row rather than no
-    row, so that differential availability stays visible to the definedness test in
+    A case with no observed values of a variable yields a row with value_n = 0 and all other
+    metrics null rather than no row, so that differential availability stays visible to the definedness test in
     the group comparison rather than silently shrinking the sample.
 
     Parameters:
@@ -63,7 +65,7 @@ def case_metrics(
             (default) or "day".
 
     Returns:
-        pl.DataFrame: One row per (id, variable) with the six metric columns.
+        pl.DataFrame: One row per (id, variable) with the seven metric columns.
     """
     if slope_time_unit not in SLOPE_TIME_UNITS:
         raise ValueError(
@@ -111,6 +113,7 @@ def case_metrics(
         frames.append(
             df.group_by(id_col)
             .agg(
+                n_obs.alias("value_n"),
                 value.mean().alias("value_mean"),
                 value.min().alias("value_min"),
                 value.max().alias("value_max"),

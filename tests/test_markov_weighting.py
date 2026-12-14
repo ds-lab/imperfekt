@@ -26,7 +26,9 @@ def test_every_case_weighs_the_same_whatever_its_length():
     res = _summary([[0] * 101, [0, 1]])
 
     np.testing.assert_allclose(res["transition_matrix"][0], [0.5, 0.5])
-    assert np.all(np.isnan(res["transition_matrix"][1]))  # no transition leaves state 1 as the case ends there
+    assert np.all(
+        np.isnan(res["transition_matrix"][1])
+    )  # no transition leaves state 1 as the case ends there
     np.testing.assert_array_equal(res["transition_counts"], [[100, 1], [0, 0]])
 
 
@@ -47,9 +49,7 @@ def test_equal_length_cases_give_the_unweighted_matrix():
     res = _summary([[0, 0, 1, 1, 0, 1], [1, 0, 0, 0, 1, 1], [0, 1, 0, 1, 1, 0]])
 
     counts = res["transition_counts"]
-    np.testing.assert_allclose(
-        res["transition_matrix"], counts / counts.sum(axis=1, keepdims=True)
-    )
+    np.testing.assert_allclose(res["transition_matrix"], counts / counts.sum(axis=1, keepdims=True))
 
 
 def test_compute_case_markov_p11_is_gone():

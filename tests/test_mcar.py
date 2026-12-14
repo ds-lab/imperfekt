@@ -84,9 +84,7 @@ def test_plain_missingness_mask_result_is_unchanged():
 
 
 def test_single_pattern_gives_nan_instead_of_division_by_zero():
-    _, complete = datasets.mcar_df(
-        n_cases=20, p=0.1, variables=COLS, seed=3, return_complete=True
-    )
+    _, complete = datasets.mcar_df(n_cases=20, p=0.1, variables=COLS, seed=3, return_complete=True)
     mask = complete.with_columns(pl.lit(0, dtype=pl.Int8).alias(c) for c in COLS)
 
     result = little_mcar(complete, mask, cols=COLS)

@@ -47,8 +47,10 @@ def test_case_metrics_writes_case_summary(tmp_path, aspect):
     keys = ["aspect", "variable", "metric"]
     assert set(written["aspect"]) == {aspect}
     assert written.height == expected.height
-    assert written.sort(keys, nulls_last=True).select(*keys, "n").equals(
-        expected.sort(keys, nulls_last=True).select(*keys, "n")
+    assert (
+        written.sort(keys, nulls_last=True)
+        .select(*keys, "n")
+        .equals(expected.sort(keys, nulls_last=True).select(*keys, "n"))
     )
 
 

@@ -215,9 +215,7 @@ def test_invalid_intervariable_rows_raises(raw):
 
 def test_intravariable_keeps_every_grid_row(raw, gridded):
     in_imperfekt = imperfekt(gridded).intravariable
-    standalone = Intravariable(
-        df=gridded, cols=list(VITALS), save_path=None, renderer=None
-    )
+    standalone = Intravariable(df=gridded, cols=list(VITALS), save_path=None, renderer=None)
     for iv in (in_imperfekt, standalone):
         iv.case_metrics(save_results=False)
     assert_frame_equal(
@@ -241,12 +239,13 @@ def test_case_without_occasions_appears_in_every_aspect_with_null_metrics(gridde
 
     empty = long.filter(pl.col("id") == EMPTY_ID)
     assert set(empty["aspect"]) == {"preliminary", "intravariable", "intervariable", "irregularity"}
-    # Nothing is defined without an occasion, except the intravariable imperfection burden.
+    # Nothing is defined without an occasion, except the intravariable imperfection burden
+    # and the measurement count value_n, which is 0.
+    counts = empty.filter(pl.col("metric") == "value_n")
+    assert counts.height == len(VITALS) and (counts["value"] == 0.0).all()
     for aspect in ("preliminary", "intervariable", "irregularity"):
-        assert (
-            empty.filter(pl.col("aspect") == aspect)["value"].null_count()
-            == empty.filter(pl.col("aspect") == aspect).height
-        ), aspect
+        part = empty.filter((pl.col("aspect") == aspect) & (pl.col("metric") != "value_n"))
+        assert part["value"].null_count() == part.height, aspect
     burden = empty.filter(pl.col("metric") == "indicated_pct")
     assert burden.height == len(VITALS) and (burden["value"] == 100.0).all()
 

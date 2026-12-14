@@ -59,9 +59,7 @@ def simulate_co_missing_with_mar(
 
 @pytest.fixture(scope="module")
 def analysis() -> Intervariable:
-    iv = Intervariable(
-        df=simulate_co_missing_with_mar(), cols=COLS, save_path=None, renderer=None
-    )
+    iv = Intervariable(df=simulate_co_missing_with_mar(), cols=COLS, save_path=None, renderer=None)
     iv.symmetric_correlation(save_results=False, dendrogram=False)
     iv.asymmetric_correlation(save_results=False)
     iv.asymmetric_lagged_cross_correlation(save_results=False, max_lag=3)

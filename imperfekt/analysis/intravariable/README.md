@@ -338,8 +338,9 @@ With $T$ the timestamps of a case and $\mathcal{T}_i$ those where variable $i$ i
 | `gap_adh_rate` | $\dfrac{1}{\lvert\Delta t_{\text{gap}}\rvert}\sum_{l}\mathbb{I}(\lvert l - \delta^{*}_{\text{gap}}\rvert \le \epsilon\,\delta^{*}_{\text{gap}})$ | $[0, 1]$ | **lower** (inverted) |
 | `gap_entropy` | $\dfrac{-\sum_k p_k \log_2 p_k}{\log_2 K_{\text{gap}}}$ | $[0, 1]$ | higher |
 
-Two further metrics are descriptive *levels*: they locate a case on the time scale but say
-nothing about data quality, so `stratify` and `compare_groups` do not use them.
+Two further metrics are *levels* in absolute seconds. They describe data quality too, but on a
+time scale that mostly reflects the sampling protocol, so `stratify` does not use them and
+`compare_groups` tests them only with `include_levels=True`.
 
 | Metric | Description |
 |--------|-------------|

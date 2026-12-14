@@ -326,6 +326,7 @@ class Imperfekt:
         cheap_mode: bool = False,
         analysis_mode: str = "metrics",  # 'full' or 'metrics'
         n_bootstrap: int = 1000,
+        include_levels: bool = False,
     ):
         """
         Runs a grouped analysis based on an annotation dataframe.
@@ -352,6 +353,8 @@ class Imperfekt:
             n_bootstrap (int): Bootstrap resamples for the Kruskal-Wallis effect-size CI
                                  ('metrics' mode, more than two groups). The two-group effect
                                  size gets an analytic interval and does not bootstrap.
+            include_levels (bool): Also compare the level metrics ('metrics' mode); see
+                                 compare_groups.
 
         Returns:
             None. Updates group_results ('full') or the group_comparison_* attributes ('metrics').
@@ -419,6 +422,7 @@ class Imperfekt:
                 group_frame,
                 save_results=save_results,
                 n_bootstrap=n_bootstrap,
+                include_levels=include_levels,
             )
             pretty_printing.rich_info("Grouped analysis complete.")
             return
@@ -499,6 +503,7 @@ class Imperfekt:
         groups: pl.DataFrame,
         save_results: bool = True,
         n_bootstrap: int = 1000,
+        include_levels: bool = False,
     ):
         """
         Compare the case-level metrics between groups; see group_comparison.compare_groups.
@@ -515,6 +520,7 @@ class Imperfekt:
             groups (pl.DataFrame): Columns id_col and group.
             save_results (bool): Whether to save CSVs and figures to save_path.
             n_bootstrap (int): Bootstrap resamples for the Kruskal-Wallis eta-squared CI.
+            include_levels (bool): Also compare the level metrics.
         """
         path = None
         if self.save_path and save_results:
@@ -527,6 +533,7 @@ class Imperfekt:
             id_col=self.id_col,
             alpha=self.alpha,
             n_bootstrap=n_bootstrap,
+            include_levels=include_levels,
         )
         if results.height == 0:
             self.group_comparison_descriptives = None

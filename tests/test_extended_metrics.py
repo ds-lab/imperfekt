@@ -54,9 +54,7 @@ def test_without_the_flag_there_are_no_extended_rows_and_the_rest_is_identical()
 
     assert plain.filter(pl.col("metric").is_in(EXTENDED)).height == 0
     assert set(extended["metric"]) >= EXTENDED
-    assert_frame_equal(
-        _sorted(plain), _sorted(extended.filter(~pl.col("metric").is_in(EXTENDED)))
-    )
+    assert_frame_equal(_sorted(plain), _sorted(extended.filter(~pl.col("metric").is_in(EXTENDED))))
 
 
 def test_class_and_imperfekt_methods_accept_extended():

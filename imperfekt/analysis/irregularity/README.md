@@ -161,8 +161,9 @@ Over the inter-observation intervals $\Delta t$ of a case:
 where $\delta^{*}$ is the case's dominant interval bin, $\epsilon$ the adherence tolerance,
 $K_{\text{interval}}$ the number of distinct interval bins and $p_k$ the empirical frequency of bin $k$.
 
-Two further metrics are descriptive *levels*: they locate a case on the time scale but say
-nothing about data quality, so `stratify` and `compare_groups` do not use them.
+Two further metrics are *levels* in absolute seconds. They describe data quality too, but on a
+time scale that mostly reflects the sampling protocol, so `stratify` does not use them and
+`compare_groups` tests them only with `include_levels=True`.
 
 | Metric | Description |
 |--------|-------------|

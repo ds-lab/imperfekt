@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+
+- Case metric `value_n` (Preliminary): the absolute number of observed values (measurements) per
+  case and variable, 0 when the variable was never recorded. It appears in
+  `Preliminary.case_metrics`, `imperfekt.case_metrics`, the case summary files and
+  `compare_groups`.
+- `compare_groups(include_levels=True)` and `run_grouped_analysis(include_levels=True)` also
+  compare the level metrics `gap_median_seconds`, `gap_dominant_seconds`,
+  `interval_median_seconds` and `interval_dominant_seconds`. Off by default.
+
+### Changed
+
+- `compare_groups` corrects a third FDR family, `measurement` (measurement behaviour: how many
+  measurements, how often): `value_n` and, with `include_levels`, the level metrics. The
+  q-values of the `imperfection` and `observed_values` families are unchanged.
+
 ## 1.1.1
 
 ### Fixed

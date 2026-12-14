@@ -95,7 +95,8 @@ def test_snapshot_has_posthoc_rows():
 
 @pytest.mark.parametrize("position, name", [(0, "descriptives"), (1, "results"), (2, "posthoc")])
 def test_compare_groups_matches_snapshot(compared, position, name):
-    actual = compared[position]
+    # value_n is new after 0.8.0 and has no snapshot counterpart.
+    actual = compared[position].filter(pl.col("metric") != "value_n")
     assert actual.height > 0
     _assert_matches(actual, _snapshot(name, actual), SORT_KEYS[name])
 
@@ -173,3 +174,65 @@ def test_compare_groups_creates_no_figure_and_no_file(cohort, groups, tmp_path, 
     compare_groups(cohort, groups, n_bootstrap=20)
     assert plt.get_fignums() == []
     assert list(tmp_path.iterdir()) == []
+
+
+# --------------------------------------------------------------------------- #
+# 13. Measurement family: value_n and, with include_levels, the level metrics
+# --------------------------------------------------------------------------- #
+
+MEASUREMENT = {"value_n"}
+
+
+def _level_metrics() -> frozenset:
+    from imperfekt.analysis.case_metrics import LEVEL_METRICS
+
+    return LEVEL_METRICS
+
+
+def test_value_n_is_corrected_in_its_own_measurement_family(compared):
+    from scipy.stats import false_discovery_control
+
+    descriptives, results, _ = compared
+    is_count = pl.col("metric") == "value_n"
+    assert results.filter(is_count).height == len(COLS)
+    assert set(results.filter(is_count)["family"]) == {"measurement"}
+    assert set(descriptives.filter(is_count)["family"]) == {"measurement"}
+    assert set(results.filter(~is_count & (pl.col("aspect") == "preliminary"))["family"]) == {
+        "observed_values"
+    }
+
+    family = results.filter(pl.col("family") == "measurement")
+    assert family["p_value"].null_count() == 0
+    expected = false_discovery_control(family["p_value"].to_numpy(), method="bh")
+    assert family["q_value"].to_list() == pytest.approx(expected.tolist(), rel=1e-12)
+
+
+def test_include_levels_adds_the_level_metrics_to_the_measurement_family_only(
+    cohort, groups, compared
+):
+    descriptives, results, _ = compare_groups(
+        cohort, groups, n_bootstrap=N_BOOTSTRAP, include_levels=True
+    )
+
+    measurement = results.filter(pl.col("family") == "measurement")
+    assert set(measurement["metric"]) == MEASUREMENT | _level_metrics()
+    assert set(descriptives.filter(pl.col("family") == "measurement")["metric"]) == (
+        MEASUREMENT | _level_metrics()
+    )
+
+    # The other families, their q-values included, are unchanged by the switch.
+    others = results.filter(pl.col("family") != "measurement")
+    default = compared[1].filter(pl.col("family") != "measurement")
+    _assert_matches(others, default, SORT_KEYS["results"])
+
+
+def test_run_grouped_analysis_passes_include_levels_on(df):
+    imp = Imperfekt(df, cols=COLS, renderer=None, save_path=None)
+    imp.run_grouped_analysis(
+        annotation_col="group",
+        save_results=False,
+        n_bootstrap=N_BOOTSTRAP,
+        include_levels=True,
+    )
+
+    assert _level_metrics() <= set(imp.group_comparison_results["metric"])

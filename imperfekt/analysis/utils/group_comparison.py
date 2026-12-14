@@ -17,16 +17,21 @@ MIN_DEFINED_PER_GROUP = 3
 
 # (aspect, facet column, FDR family) in the order the aspects are compared.
 #
-# Two families, corrected separately: the observed-value metrics answer a different
+# Families are corrected separately: the observed-value metrics answer a different
 # question (does the case-mix differ?) from the imperfection metrics (does the data
 # quality differ?). Folding them into one family would inflate the q-values of the
 # primary imperfection findings purely as a side effect of also describing the cohort.
+# The measurement metrics (MEASUREMENT_METRICS) form a third family across aspects.
 _ASPECTS = (
     ("preliminary", "variable", "observed_values"),
     ("intravariable", "variable", "imperfection"),
     ("intervariable", None, "imperfection"),
     ("irregularity", None, "imperfection"),
 )
+
+# Measurement behaviour (how many measurements, how often): a third FDR family, so the
+# q-values of the other two families do not depend on these metrics or on include_levels.
+MEASUREMENT_METRICS = frozenset({"value_n"}) | LEVEL_METRICS
 
 # Schema of the pairwise post-hoc frame, used to build a correctly-typed empty result
 POSTHOC_SCHEMA = {
@@ -527,6 +532,7 @@ def compare_groups(
     alpha: float = 0.05,
     n_bootstrap: int = 1000,
     min_cases: int = 3,
+    include_levels: bool = False,
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """
     Test whether the case-level metrics differ between groups.
@@ -536,10 +542,11 @@ def compare_groups(
     the magnitude as an effect size with a confidence interval; for two groups the
     Hodges-Lehmann median difference gives the direction in the metric's own units.
 
-    Benjamini-Hochberg FDR correction is applied per family of tests: the imperfection
-    metrics (intravariable, intervariable, irregularity) and the metrics of the observed
-    values (preliminary) are corrected separately, across all variables and metrics within
-    each family. For more than two groups, pairwise DSCF post-hoc tests run only for
+    Benjamini-Hochberg FDR correction is applied per family of tests, across all variables
+    and metrics within each family: the imperfection metrics (intravariable, intervariable,
+    irregularity), the metrics of the observed values (preliminary), and the measurement
+    metrics (``value_n`` and, with ``include_levels``, the level metrics) are corrected
+    separately. For more than two groups, pairwise DSCF post-hoc tests run only for
     metrics whose omnibus survives the correction.
 
     A group with fewer than ``min_cases`` cases is excluded with a warning; an aspect with
@@ -553,6 +560,9 @@ def compare_groups(
         n_bootstrap (int): Bootstrap resamples for the Kruskal-Wallis eta-squared CI.
             Unused for two groups, where Cliff's delta gets an analytic interval.
         min_cases (int): Minimum cases a group needs in an aspect.
+        include_levels (bool): Also compare the level metrics (``gap_median_seconds``,
+            ``gap_dominant_seconds``, ``interval_median_seconds``,
+            ``interval_dominant_seconds``), in the measurement family. Off by default.
 
     Returns:
         tuple: (descriptives per aspect/variable/metric/group, results per
@@ -569,7 +579,14 @@ def compare_groups(
         if aspect not in present:
             continue
         frames, metric_cols = _group_frames(case_long, groups, aspect, facet_col, id_col, min_cases)
-        metric_cols = [m for m in metric_cols if m not in LEVEL_METRICS]
+        if not include_levels:
+            metric_cols = [m for m in metric_cols if m not in LEVEL_METRICS]
+        family_col = (
+            pl.when(pl.col("metric").is_in(MEASUREMENT_METRICS))
+            .then(pl.lit("measurement"))
+            .otherwise(pl.lit(family))
+            .alias("family")
+        )
         if len(frames) < 2:
             pretty_printing.rich_warning(
                 f"Fewer than 2 usable groups for the {aspect} comparison — skipping it."
@@ -578,7 +595,7 @@ def compare_groups(
         aspect_frames[aspect] = (frames, facet_col)
         descriptives.append(
             describe_groups(frames, metric_cols, facet_col=facet_col, aspect=aspect).with_columns(
-                pl.lit(family).alias("family")
+                family_col
             )
         )
         comparisons.append(
@@ -589,7 +606,7 @@ def compare_groups(
                 facet_col=facet_col,
                 aspect=aspect,
                 n_bootstrap=n_bootstrap,
-            ).with_columns(pl.lit(family).alias("family"))
+            ).with_columns(family_col)
         )
 
     if not comparisons:

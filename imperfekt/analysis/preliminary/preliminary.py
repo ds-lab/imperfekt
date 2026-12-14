@@ -39,6 +39,7 @@ class Preliminary(Aspect):
 
     # Case-level summary measures of the observed values.
     CASE_METRIC_COLS: list[str] = [
+        "value_n",
         "value_mean",
         "value_min",
         "value_max",
@@ -381,6 +382,7 @@ class Preliminary(Aspect):
         Compute case-level summary measures of the observed values, one row per (case, variable).
 
         Metrics (over observed values only):
+            value_n     : number of observed values (measurements) — 0 when there are none
             value_mean  : arithmetic mean — the case's overall level
             value_min   : lowest observed value (trough)
             value_max   : highest observed value (peak)
@@ -402,8 +404,7 @@ class Preliminary(Aspect):
             min_obs_slope (int): Minimum observations required for value_slope. The rate
                 is unbiased but noisy over very short spans; raise this to be stricter.
             slope_time_unit (str): Time unit of value_slope — "second", "minute", "half-hour",
-                "hour" (default) or "day". Ignored when the clock column is not temporal, where
-                the rate is per observation.
+                "hour" (default) or "day". A numeric clock is taken as seconds.
             save_results (bool): Whether to save the CSV to save_path.
 
         Returns:

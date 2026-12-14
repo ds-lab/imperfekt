@@ -6,8 +6,11 @@ from imperfekt.analysis.irregularity import case as irregularity_case
 from imperfekt.analysis.preliminary import case as preliminary_case
 from imperfekt.analysis.utils import masking
 
-# Descriptive level metrics: they locate a case on a time scale but say nothing about data
-# quality, so stratify and compare_groups leave them out.
+# Level metrics: the typical gap and interval length in seconds. They do describe data quality
+# (temporal resolution, length of the gaps), but on an absolute time scale that mostly reflects
+# the sampling protocol (e.g. 5 vs 60 minutes), unlike the scale-free quality metrics. stratify
+# leaves them out so that strata do not split by protocol; compare_groups tests them only with
+# include_levels=True.
 LEVEL_METRICS = frozenset(
     {
         "gap_median_seconds",

@@ -56,7 +56,7 @@ analyzer.preliminary.run()
 
 Each aspect exposes a `case_metrics()` method producing one row per case (per case × variable
 where the aspect is per-variable). These are the comparable unit of analysis: 19 columns in
-total, split into two kinds, plus four descriptive level metrics.
+total, split into two kinds, plus four level metrics.
 
 Intravariable metrics are computed on every row. Intervariable metrics are computed on the
 observation occasions (rows with at least one observed value) unless
@@ -80,15 +80,17 @@ all bounded except `interval_cv`:
 | [Intervariable](intervariable/README.md#7-case-level-metrics-case_metrics) | per case | `avg_indicated_pct`, `co_concentration`, `breadth`, `max_pair_overlap`, `pattern_entropy` |
 | [Irregularity](irregularity/README.md#4-case-level-irregularity-metrics-case_metrics) | per case | `interval_cv`, `interval_qcod`, `interval_adh_rate`, `interval_entropy` |
 
-**Observed-value summary measures** — 6 plain descriptive statistics of *the data itself*, in
+**Observed-value summary measures** — 7 plain descriptive statistics of *the data itself*, in
 each variable's own units (`value_slope` in units per hour). 
 
 | Aspect | Shape | Metrics |
 |--------|-------|---------|
-| [Preliminary](preliminary/README.md#6-case-level-observed-value-metrics-case_metrics) | per case × variable | `value_mean`, `value_min`, `value_max`, `value_iqr`, `value_slope`, `value_first` |
+| [Preliminary](preliminary/README.md#6-case-level-observed-value-metrics-case_metrics) | per case × variable | `value_n`, `value_mean`, `value_min`, `value_max`, `value_iqr`, `value_slope`, `value_first` |
 
-**Level metrics** — four descriptive time scales per case, not data-quality indices and therefore
-not used by `stratify` or `compare_groups`: `gap_median_seconds`, `gap_dominant_seconds`
+**Level metrics** — four time scales per case. They describe data quality (temporal resolution,
+length of the gaps), but in absolute seconds, which mostly reflect the sampling protocol rather
+than quality relative to it. So `stratify` does not use them (its median splits would separate
+sampling protocols), and `compare_groups` tests them only with `include_levels=True`: `gap_median_seconds`, `gap_dominant_seconds`
 (intravariable) and `interval_median_seconds`, `interval_dominant_seconds` (irregularity). They
 keep the heterogeneity between cases visible, for example a cohort sampled at both 5 and 60 minutes.
 
@@ -161,16 +163,20 @@ available directly on the long table:
 descriptives, results, posthoc = imperfekt.compare_groups(cm, groups)  # groups: id | group
 ```
 
-It answers **two** questions, kept deliberately distinct:
+It answers **three** questions, kept deliberately distinct:
 
-| Family | Aspects | Question |
+| Family | Metrics | Question |
 |--------|---------|----------|
 | `imperfection` | intravariable, intervariable, irregularity | Does the *data quality* differ between groups? |
-| `observed_values` | preliminary | Does the *data itself* — the case-mix — differ between groups? |
+| `observed_values` | preliminary, except `value_n` | Does the *data itself* — the case-mix — differ between groups? |
+| `measurement` | `value_n`; with `include_levels=True` also the four level metrics | Does the *measurement behaviour* — how many measurements, how often — differ between groups? |
 
 The second is what makes the first interpretable. If a group has both more missingness *and*
 higher heart rates, the imperfection finding may reflect case-mix rather than the data-generating
-process; reading the two tables side by side is what separates them. 
+process; reading the two tables side by side is what separates them. The measurement family
+answers the question that comes before both: were the groups measured equally often at all?
+`include_levels=True` (on `compare_groups` and `run_grouped_analysis`) adds the median and
+dominant gap and interval lengths to it; off by default.
 
 ```python
 analyzer.run_grouped_analysis(annotation_col="outcome", analysis_mode="metrics")
@@ -201,14 +207,15 @@ Three deliberate choices:
   effect size ranks it. Cliff's $\delta$ is unit-free, which is what makes metrics on different
   scales comparable on one forest plot.
 - **Benjamini–Hochberg FDR is applied once per family** — across all aspects, variables and
-  metrics *within* a family, but never across the two. Bonferroni controls the wrong error rate
+  metrics *within* a family, but never across families. Bonferroni controls the wrong error rate
   for many correlated metrics, and correcting per aspect would under-correct; but correcting the
   two families together would mean that describing the cohort more thoroughly raises the
   q-values of the imperfection findings, which is not a real loss of evidence. A multiplicity
   correction controls the error rate over the hypotheses answering *one* question, and these are
-  two. Both `q_value` and `definedness_q_value` are corrected this way.
+  three. In particular, `value_n` and `include_levels` leave the q-values of the other two
+  families unchanged. Both `q_value` and `definedness_q_value` are corrected this way.
 - **Definedness is tested too.** `gap_adh_rate` is `null` for a case with no gaps, `interval_*` for
-  a case with fewer than two intervals, `value_*` for a case in which the variable was never
+  a case with fewer than two intervals, `value_*` (except the count `value_n`, which is 0) for a case in which the variable was never
   recorded. If a metric is computable more often in one group than another, any effect size is
   computed on a self-selected subsample. `pct_defined` appears in the descriptives and
   `definedness_q_value` in the results. For the observed-value metrics `pct_defined` reads

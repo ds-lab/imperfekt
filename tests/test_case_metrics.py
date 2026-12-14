@@ -128,6 +128,8 @@ def test_every_case_appears_in_every_aspect_with_null_where_undefined():
         assert _value(long, "none", "intervariable", metric) is None
     for var in ("a", "b"):
         for metric in Preliminary.CASE_METRIC_COLS:
+            if metric == "value_n":  # a count: 0, not null (see test_value_n_counts_...)
+                continue
             assert _value(long, "none", "preliminary", metric, var) is None
 
 
@@ -328,8 +330,9 @@ def test_case_metrics_match_v080_snapshot_except_intended_changes():
     old = _as_dict(pl.read_csv(SNAPSHOT, schema_overrides={"value": pl.Float64}))
     from imperfekt.analysis.case_metrics import LEVEL_METRICS
 
-    # Level metrics are new after 0.8.0 and have no snapshot counterpart.
-    new = {k: v for k, v in _as_dict(case_metrics(df)).items() if k[3] not in LEVEL_METRICS}
+    # Level metrics and value_n are new after 0.8.0 and have no snapshot counterpart.
+    added = LEVEL_METRICS | {"value_n"}
+    new = {k: v for k, v in _as_dict(case_metrics(df)).items() if k[3] not in added}
 
     # Rule (d): rows that did not exist before. In this dataset every case has at least two
     # occasions, so the case sets were already complete and no row may appear or vanish.
@@ -414,7 +417,7 @@ def test_intravariable_case_metrics_without_column_and_gap_statistics():
 
 
 # --------------------------------------------------------------------------- #
-# 8. Level metrics: descriptive, never an axis or a test subject
+# 8. Level metrics: never a stratify axis, tested by compare_groups only with include_levels
 # --------------------------------------------------------------------------- #
 
 
@@ -460,7 +463,9 @@ def test_stratify_never_uses_a_level_metric_as_axis():
     from imperfekt import stratify
     from imperfekt.analysis.case_metrics import LEVEL_METRICS
 
-    long = case_metrics(datasets.mcar_df(n_cases=40, n_steps=(2, 40), p=0.3, irregular=True, seed=0))
+    long = case_metrics(
+        datasets.mcar_df(n_cases=40, n_steps=(2, 40), p=0.3, irregular=True, seed=0)
+    )
     variables = sorted(long.filter(pl.col("aspect") == "intravariable")["variable"].unique())
     calls = [("intervariable", None), ("irregularity", None), ("cross_variable", None)]
     calls += [("intravariable", v) for v in variables]
@@ -521,3 +526,50 @@ def test_dominant_seconds_is_the_dominant_bin_and_null_where_adherence_is_null()
     assert interval("j", "interval_median_seconds") == pytest.approx(60.0)
     assert interval("j", "interval_dominant_seconds") is None
     assert interval("j", "interval_adh_rate") is None
+
+
+# --------------------------------------------------------------------------- #
+# 9. value_n: absolute number of measurements per case and variable
+# --------------------------------------------------------------------------- #
+
+
+def test_value_n_counts_the_observed_values_and_is_zero_without_any():
+    long = case_metrics(_edge_case_frame())
+
+    assert _value(long, "full1", "preliminary", "value_n", "a") == 4
+    assert _value(long, "full2", "preliminary", "value_n", "b") == 4
+    assert _value(long, "one", "preliminary", "value_n", "a") == 1
+    assert _value(long, "none", "preliminary", "value_n", "a") == 0
+    assert _value(long, "none", "preliminary", "value_n", "b") == 0
+
+
+def test_value_n_matches_an_independent_count_on_a_cohort():
+    df = _missingness_df()
+    cols = [c for c in df.columns if c not in {"id", "clock"}]
+    reference = (
+        df.group_by("id")
+        .agg(pl.col(cols).is_not_null().sum())
+        .unpivot(cols, index="id", variable_name="variable", value_name="expected")
+    )
+    long = case_metrics(df).filter(
+        (pl.col("aspect") == "preliminary") & (pl.col("metric") == "value_n")
+    )
+
+    joined = reference.join(long, on=["id", "variable"], how="full", coalesce=True)
+    assert joined.height == reference.height == long.height
+    assert (joined["expected"].cast(pl.Float64) == joined["value"]).all()
+
+
+def test_preliminary_class_stores_value_n():
+    df = _small_df()
+    pre = Preliminary(df=df, save_path=None, renderer=None)
+
+    pre.case_metrics(save_results=False)
+
+    table = pre.results.cm_case_metrics
+    assert "value_n" in table.columns
+    first = sorted(df["id"].unique())[0]
+    var = next(c for c in df.columns if c not in {"id", "clock"})
+    n = df.filter(pl.col("id") == first)[var].drop_nulls().len()
+    row = table.filter((pl.col("id") == first) & (pl.col("variable") == var))
+    assert row["value_n"][0] == n

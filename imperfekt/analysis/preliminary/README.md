@@ -270,6 +270,7 @@ For a case with observed values $v_1, \dots, v_n$ at times $t_1 \le \dots \le t_
 
 | Metric | Formula | Units | Defined when |
 |--------|---------|-------|--------------|
+| `value_n` | $n$ | count (measurements) | always; 0 without any observed value |
 | `value_mean` | $\bar{v} = \frac{1}{n}\sum_i v_i$ | variable's own | $n \ge 1$ |
 | `value_min` | $\min_i v_i$ | variable's own | $n \ge 1$ |
 | `value_max` | $\max_i v_i$ | variable's own | $n \ge 1$ |
@@ -293,9 +294,9 @@ converted to the unit given by `slope_time_unit`.
 
 #### Output
 
-**`cm_case_metrics`** — one row per (case, variable), with the `id` column, `variable`, and the six
-metric columns above. A case with **no** observed values of a variable yields an all-null row
-rather than no row, so that differential availability stays visible rather than silently
+**`cm_case_metrics`** — one row per (case, variable), with the `id` column, `variable`, and the seven
+metric columns above. A case with **no** observed values of a variable yields a row with
+`value_n = 0` and all other metrics null rather than no row, so that differential availability stays visible rather than silently
 shrinking the sample.
 
 #### Interpretation caveats
